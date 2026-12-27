@@ -1,1 +1,5 @@
-"""DagFoundry project scaffold. See docs/plan.md for the proposed compiler API."""
+"""Compile pipeline files into Apache Airflow DAGs."""
+
+from dagfoundry.factory import DAGFactory
+
+__all__ = ["DAGFactory"]

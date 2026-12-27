@@ -94,16 +94,19 @@ The [interactive comparison](change-impact.html) shows the same edit and a narro
 | `dagfoundry docs build` | Generate a searchable catalog of DAGs, owners and dependencies |
 | `dagfoundry migrate --from dag-factory` | Report conversion coverage and produce reviewable candidate files separately from the originals |
 
-A proposed Python loader for dynamic creation in an Airflow environment would expose the generated DAGs at module scope.
+To create the DAGs in Airflow, put this file in the DAG folder. It exposes them at module scope.
 
 ```python
+# Airflow only reads files that contain the word "airflow", so keep this comment.
 from dagfoundry import DAGFactory
 
 factory = DAGFactory("pipelines/")
 globals().update(factory.build_all())
 ```
 
-Validate all IDs against the bundle and the registration namespace before publishing. The independent offline testing API could look like this.
+A relative path starts at the folder of this file. If any pipeline file has an error, no DAG is built and Airflow shows the errors as an import error of this file. Run `dagfoundry validate` in CI to find them before deployment.
+
+A project can test its pipelines without Airflow.
 
 ```python
 from dagfoundry.testing import PipelineTest
