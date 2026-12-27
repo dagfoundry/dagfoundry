@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 
 from dagfoundry.cli.exit_codes import ExitCode
+from dagfoundry.cli.starter import STARTER_FILES
 from dagfoundry.compiler.compiler import compile_pipelines
 from dagfoundry.core.diagnostics import render_json, render_text
 
@@ -60,3 +61,25 @@ def validate(
         render_text(result.diagnostics, Console(), note)
     if result.has_errors:
         raise typer.Exit(ExitCode.INPUT_ERRORS)
+
+
+@app.command()
+def init(
+    folder: Annotated[Path, typer.Argument(help="The folder to create the project in.")],
+) -> None:
+    """Create a starter project with one pipeline and a test for it."""
+    files = {folder / name: content for name, content in STARTER_FILES.items()}
+    # Checked before writing anything, so that a refusal leaves the folder as it was.
+    for file in files:
+        if file.exists():
+            raise typer.BadParameter(f"{file} already exists.", param_hint="FOLDER")
+    for file, content in files.items():
+        try:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding="utf-8", newline="\n")
+        except OSError as error:
+            raise typer.BadParameter(
+                f"Cannot create {file}: {error.strerror}.", param_hint="FOLDER"
+            ) from None
+        typer.echo(f"Created {file}")
+    typer.echo(f"\nNext: dagfoundry validate {folder / 'pipelines'}")
