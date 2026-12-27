@@ -15,6 +15,9 @@ from rich.text import Text
 # ranges. A released code never changes meaning.
 CODES: Mapping[str, str] = MappingProxyType(
     {
+        "DF001": "Unreadable file",
+        "DF002": "Invalid YAML",
+        "DF003": "Unsupported YAML",
         "DF101": "Unknown reference",
         "DF203": "Dependency cycle",
         "DF304": "Unknown parameter",
