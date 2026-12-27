@@ -1,0 +1,28 @@
+version: 1
+
+pipeline:
+  name: orders_pipeline
+  owner: data-engineering
+  schedule: "@daily"
+  start_date: "2026-01-01"
+  tags: [orders]
+
+tasks:
+  extract:
+    uses: shell.run@1
+    with:
+      command: python extract.py
+    retries: 3
+
+  transform:
+    uses: shell.run@1
+    with:
+      command: python transform.py
+    needs: [extract]
+
+  load:
+    uses: sql.execute@1
+    with:
+      connection: postgres_default
+      query: sql/load.sql
+    needs: [transform]
