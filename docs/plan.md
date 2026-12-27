@@ -176,11 +176,11 @@ This is the proposed rule for schema changes while milestones are still landing.
 | --- | --- | --- |
 | Project name | 27 December 2026 | **DagFoundry.** The package and CLI are `dagfoundry`, and diagnostics use the `DF` prefix. The project owns the [`dagfoundry` GitHub organization](https://github.com/dagfoundry). On that date PyPI had no project named `dagfoundry` or `dag-foundry`, and `dagfoundry` was unregistered under `.com`, `.org`, `.net`, `.dev`, `.io`, `.app` and `.ai`. A web search found no other product with the name. The PyPI project and domains are unclaimed, but nothing reserves them. No trademark search has been done |
 | License | 27 December 2026 | **Apache 2.0**, declared as `Apache-2.0` in `pyproject.toml` with the full text in [LICENSE](../LICENSE). Keep the implementation independent and review attribution if reusing any upstream code |
+| First test matrix | 27 December 2026 | Offline tests run on **Python 3.11.18, 3.12.16, 3.13.18 and 3.14.10** without Airflow. Integration tests run on Linux with **Airflow 3.4.1 and Python 3.13.18**. 3.4 was the only supported Airflow 3 line on that date, and 3.13 is the default in its official image. Take the provider versions from the [Airflow 3.4.1 constraints for Python 3.13](https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.13.txt), which pin the standard provider to 1.22.1 and the common SQL provider to 3.2.0 |
 
 ## Decisions still open
 
 | Decision | Needed by | Current proposal |
 | --- | --- | --- |
-| Python and Airflow versions for the first test matrix | v0.1, for the pinned environment | Python 3.11+ with selected Airflow 3 releases |
 | First-party provider adapters | After the v0.2 pilot results and before v0.5 | Choose from pilot workloads. Publish separate coverage for offline schema checks, real operator construction and export |
 | Airflow 2 support | After 1.0 | Out of scope until then. Decide whether demand justifies a separate compatibility target |
