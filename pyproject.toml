@@ -64,6 +64,11 @@ files = ["src", "tests"]
 python_version = "3.11"
 strict = true
 
+# The offline checks run without Airflow, so its names have no types there.
+[[tool.mypy.overrides]]
+module = ["airflow.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-config", "--strict-markers"]

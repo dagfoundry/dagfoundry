@@ -2,7 +2,7 @@
 
 [Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Authoring](authoring.md)
 
-**Work in progress.** The catalog and its offline checks exist. The command line and the Airflow adapters do not use them yet. The names `empty.run` and `python.call` can still change.
+The names `empty.run` and `python.call` can still change before the first release.
 
 A task names its operation in `uses` and passes parameters in `with`. Write `uses` as the operation ID, `@` and the major version, such as `shell.run@1`. The version is always required.
 
@@ -19,9 +19,9 @@ These checks run offline. They do not open SQL files, look up connections or imp
 
 | Operation | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- | --- |
-| `shell.run@1` | `command` | String | Yes | The command to run |
+| `shell.run@1` | `command` | String | Yes | The command to run. It runs in the folder of the pipeline file |
 | `sql.execute@1` | `connection` | String | Yes | The Airflow connection ID |
-| `sql.execute@1` | `query` | String | Yes | SQL text, or the path to a `.sql` file |
+| `sql.execute@1` | `query` | String | Yes | SQL text, or the path to a `.sql` file. The path starts at the folder of the pipeline file |
 | `python.call@1` | `callable` | String | Yes | The registered name of the callable |
 | `python.call@1` | `arguments` | Mapping | No | The arguments to pass, by name |
 
@@ -71,3 +71,20 @@ callables.register("clean_orders", "customer_pipeline.tasks:clean_orders")
 ```
 
 Registering checks how the import path is written. It does not import the module, so a wrong module or function name is not found offline. Registering the same name twice is an error.
+
+## What happens in Airflow
+
+| Operation | Airflow operator |
+| --- | --- |
+| `empty.run@1` | `EmptyOperator` |
+| `shell.run@1` | `BashOperator` |
+| `sql.execute@1` | `SQLExecuteQueryOperator` |
+| `python.call@1` | `PythonOperator` |
+
+Commands, SQL and the strings in `arguments` are Airflow templates. `{{ ds }}` is the day on which a scheduled run is due, in UTC. For a run at 01:00 in Paris that is the day before.
+
+Some mistakes cannot be found offline. These stop the DAG from loading, and Airflow shows the reason as an import error:
+
+- An SQL file that does not exist.
+- A callable that cannot be imported.
+- A name under `arguments` that the callable does not accept.

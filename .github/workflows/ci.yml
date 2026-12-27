@@ -57,5 +57,8 @@ jobs:
         run: uv sync --group airflow
       - name: Import Airflow
         run: uv run --group airflow python -c "import airflow, airflow.sdk; print('Airflow', airflow.__version__)"
+      # The offline job cannot see Airflow's types.
+      - name: Check types
+        run: uv run --group airflow mypy
       - name: Test
         run: uv run --group airflow pytest
