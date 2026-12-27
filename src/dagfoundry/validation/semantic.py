@@ -1,0 +1,226 @@
+"""Check DAG IDs across files, and tasks against the operation catalog."""
+
+from collections.abc import Collection, Iterable, Iterator, Mapping
+
+from dagfoundry.core.diagnostics import (
+    Diagnostic,
+    DiagnosticCollector,
+    LogicalPath,
+    RelatedLocation,
+    SourceLocation,
+)
+from dagfoundry.core.wording import closest, did_you_mean, one_of, with_article
+from dagfoundry.parsers.yaml import ParsedFile
+from dagfoundry.registry.operations import (
+    CallableRegistry,
+    Operation,
+    ParameterProblem,
+    ParameterProblemKind,
+    ReferenceProblem,
+    ReferenceProblemKind,
+    check_parameters,
+    find_operation,
+)
+from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
+
+_TASK_FIELDS = frozenset(field_names(TaskSettings)) - {"with"}
+# What other tools call the task field "retries".
+_RETRIES_NAMES = frozenset({"max_retries", "num_retries", "retry", "retry_count", "retry_limit"})
+# The types that YAML reads from plain text, which become a string inside quotes.
+_QUOTABLE_TYPES = frozenset({"boolean", "date", "date and time", "integer", "number"})
+
+
+def check_duplicate_dag_ids(files: Iterable[CheckedFile], collector: DiagnosticCollector) -> None:
+    """Report each DAG ID that more than one file declares."""
+    path = ("pipeline", "name")
+    definitions: dict[str, list[SourceLocation]] = {}
+    for file in sorted(files, key=lambda file: file.source.file):
+        if file.dag_id is not None:
+            definitions.setdefault(file.dag_id, []).append(file.source.locate_value(path))
+    for dag_id, (first, *repeats) in definitions.items():
+        if repeats:
+            collector.add(
+                Diagnostic(
+                    code="DF102",
+                    location=repeats[0],
+                    path=path,
+                    message=f'DAG ID "{dag_id}" is repeated.',
+                    suggestion="Give each pipeline its own name.",
+                    related=(
+                        RelatedLocation(first, "first definition"),
+                        *(
+                            RelatedLocation(location, "another definition")
+                            for location in repeats[1:]
+                        ),
+                    ),
+                )
+            )
+
+
+def check_operations(
+    file: CheckedFile,
+    catalog: Collection[Operation],
+    callables: CallableRegistry | None,
+    collector: DiagnosticCollector,
+) -> None:
+    """Check the operation and the parameters of every task in a file.
+
+    `callables` is None if they could not be read, so that no name is reported as unregistered.
+    """
+    for task_id, task in file.tasks.items():
+        if task.uses is None:
+            continue
+        operation = find_operation(task.uses, catalog)
+        if isinstance(operation, ReferenceProblem):
+            path = ("tasks", task_id, "uses")
+            message, suggestion = _describe_reference(operation)
+            collector.add(
+                Diagnostic(
+                    code="DF301",
+                    location=file.source.locate_value(path),
+                    path=path,
+                    message=message,
+                    suggestion=suggestion,
+                )
+            )
+        elif task.parameters is not None:
+            path = ("tasks", task_id, "with")
+            _check_parameters(operation, task.parameters, callables, file.source, path, collector)
+
+
+def _describe_reference(problem: ReferenceProblem) -> tuple[str, str | None]:
+    """Return the message and suggestion for a `uses` value that names no operation."""
+    operation_id, _, version = problem.uses.partition("@")
+    if problem.kind is ReferenceProblemKind.UNKNOWN_VERSION:
+        message = f'Operation "{operation_id}" has no version {version}.'
+        return message, _use(problem.known_references)
+    option = _closest_reference(problem.uses, problem.known_references)
+    if problem.kind is ReferenceProblemKind.MALFORMED:
+        message = f'"{problem.uses}" is not a valid operation reference.'
+        if option is not None and _operation_id(option) == operation_id:
+            return message, f'Write "{option}".'
+    else:
+        message = f'Unknown operation "{problem.uses}".'
+    return message, did_you_mean(option) or _use(problem.known_references)
+
+
+def _closest_reference(uses: str, references: Collection[str]) -> str | None:
+    # The IDs come first, because the same version makes any two references look alike.
+    operation_id = closest(_operation_id(uses), map(_operation_id, references))
+    versions = [reference for reference in references if _operation_id(reference) == operation_id]
+    return closest(uses, versions) or next(iter(versions), None)
+
+
+def _operation_id(reference: str) -> str:
+    return reference.partition("@")[0]
+
+
+def _check_parameters(
+    operation: Operation,
+    values: Mapping[str, object],
+    callables: CallableRegistry | None,
+    source: ParsedFile,
+    parent: LogicalPath,
+    collector: DiagnosticCollector,
+) -> None:
+    """Report every problem in the values at `parent`, the path of a task's `with`."""
+
+    def report(code: str, path: LogicalPath, message: str, suggestion: str | None) -> None:
+        path = (*parent, *path)
+        # An unknown or missing parameter is a problem with the key, and the others with the value.
+        locate = source.locate if code in ("DF302", "DF304") else source.locate_value
+        collector.add(
+            Diagnostic(
+                code=code, location=locate(path), path=path, message=message, suggestion=suggestion
+            )
+        )
+
+    output_references = tuple(_output_references(values))
+    for path in output_references:
+        report(
+            "DF306",
+            path,
+            "Passing an output from one task to another is not supported yet.",
+            "Write it to a shared table or file, and read it from there.",
+        )
+
+    problems = [
+        problem
+        for problem in check_parameters(operation, values, callables or CallableRegistry())
+        if callables is not None or problem.kind is not ParameterProblemKind.UNREGISTERED_CALLABLE
+    ]
+    # A misspelled required parameter is one mistake, although it is both unknown and missing.
+    misspelled = {_intended_parameter(problem) for problem in problems}
+    for problem in problems:
+        if problem.kind is ParameterProblemKind.MISSING_PARAMETER and problem.path[0] in misspelled:
+            continue
+        # An output reference also has the wrong type for most parameters.
+        if any(problem.path[: len(path)] == path for path in output_references):
+            continue
+        code, message, suggestion = _describe_parameter(problem, operation)
+        report(code, problem.path, message, suggestion)
+
+
+def _output_references(value: object, path: LogicalPath = ()) -> Iterator[LogicalPath]:
+    """Find each mapping such as `{from: extract, output: records}` below a value."""
+    items: Iterable[tuple[str | int, object]] = ()
+    if isinstance(value, Mapping):
+        items = value.items()
+    elif isinstance(value, list):
+        items = enumerate(value)
+    for key, item in items:
+        if isinstance(item, dict) and item.keys() == {"from", "output"}:
+            yield (*path, key)
+        else:
+            yield from _output_references(item, (*path, key))
+
+
+def _intended_parameter(problem: ParameterProblem) -> str | None:
+    """Return the parameter that an unknown one misspells, if any."""
+    name = str(problem.path[0])
+    is_unknown = problem.kind is ParameterProblemKind.UNKNOWN_PARAMETER
+    if not is_unknown or name in _TASK_FIELDS or name in _RETRIES_NAMES:
+        return None
+    return closest(name, problem.known_names)
+
+
+def _describe_parameter(
+    problem: ParameterProblem, operation: Operation
+) -> tuple[str, str, str | None]:
+    """Return the code, message and suggestion for a problem in a task's `with` values."""
+    name = problem.path[0]
+    if problem.kind is ParameterProblemKind.MISSING_PARAMETER:
+        return "DF302", f'Missing parameter "{name}".', 'Add it under "with".'
+    if problem.kind is ParameterProblemKind.UNREGISTERED_CALLABLE:
+        option = closest(str(problem.found), problem.known_names)
+        return (
+            "DF305",
+            f'Callable "{problem.found}" is not registered.',
+            did_you_mean(option) or "Register it in dagfoundry.yaml.",
+        )
+    if problem.kind is ParameterProblemKind.WRONG_TYPE:
+        expected, found = str(problem.expected), str(problem.found)
+        message = f"Expected {with_article(expected)}, found {with_article(found)}."
+        if found == "null":
+            return "DF303", message, "Give it a value."
+        needs_quotes = expected in ("string", "JSON value") and found in _QUOTABLE_TYPES
+        return "DF303", message, "Put quotes around it." if needs_quotes else None
+    if name in _TASK_FIELDS:
+        suggestion: str | None = 'It belongs on the task, not under "with".'
+    elif name in _RETRIES_NAMES:
+        suggestion = 'Use task-level "retries".'
+    else:
+        suggestion = (
+            did_you_mean(_intended_parameter(problem))
+            or _use(problem.known_names)
+            or f'"{operation.reference}" takes no parameters.'
+        )
+    return "DF304", f'Unknown parameter "{name}".', suggestion
+
+
+def _use(names: Collection[str]) -> str | None:
+    """Suggest the names that do exist, if there are any."""
+    if not names:
+        return None
+    quoted = [f'"{name}"' for name in names]
+    return f"Use {one_of(quoted)}."

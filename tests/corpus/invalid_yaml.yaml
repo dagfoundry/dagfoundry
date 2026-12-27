@@ -1,0 +1,5 @@
+# expect: DF002 5:13
+version: 1
+pipeline:
+  name: invalid_yaml
+  schedule: @daily

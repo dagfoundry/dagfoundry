@@ -50,6 +50,7 @@ version: 1
 pipeline:
   name: customer_pipeline
   schedule: "@daily"
+  start_date: "2026-01-01"
   owner: data-engineering
 tasks:
   extract:

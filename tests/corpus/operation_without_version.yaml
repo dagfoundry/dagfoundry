@@ -1,0 +1,5 @@
+# expect: DF301 5:19 tasks.extract.uses
+version: 1
+pipeline: {name: operation_without_version, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: shell.run, with: {command: ls}}

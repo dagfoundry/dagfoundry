@@ -2,11 +2,11 @@
 
 [Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Comparison](comparison.md)
 
-**Proposed interface.** The YAML, CLI, Python examples and diagnostic output illustrate the intended workflow. They are not executable features of the current scaffold. SQL files, user scripts, connection IDs, operation definitions and provider bindings in these examples are illustrative.
+Sections marked **Planned** describe later versions. Everything else works in v0.1. The scripts and connections that the examples name are illustrative.
 
 ## From a file to a review
 
-The [customer pipeline](../examples/customer.yaml) describes a daily SQL operation followed by a shell command. The proposed operation catalog maps `sql.execute@1` to an approved SQL operator and `shell.run@1` to an approved shell operator. The project locks each major version to an exact operation implementation and provider version.
+The [customer pipeline](../examples/customer.yaml) describes a daily SQL operation followed by a shell command. The [operation catalog](operations.md) maps `sql.execute@1` to Airflow's SQL operator and `shell.run@1` to its Bash operator. The [schema](schema.md) lists every field.
 
 ```yaml
 version: 1
@@ -38,6 +38,8 @@ The trigger is 02:00 UTC. An explicit start date avoids a moving boundary. The `
 
 ### Pass data and reuse templates
 
+**Planned** for v0.3 and v0.5.
+
 See [database ingestion](../examples/templates/database_ingestion.yaml) and its [customer and order instances](../examples/ingestion.yaml). Each instance supplies a source and target table. The template declares the steps once.
 
 ```text
@@ -53,18 +55,54 @@ Proposed precedence from lowest to highest is project defaults, template default
 
 ```console
 $ dagfoundry validate pipelines/
-DF101  customer.yaml:21  tasks.transform.needs[0]
+DF101  pipelines/customer.yaml:21  tasks.transform.needs[0]
        Unknown task "extractt". Did you mean "extract"?
-DF203  orders.yaml:48   tasks.load.needs
+DF203  pipelines/orders.yaml:48  tasks.load.needs
        Dependency cycle: extract → transform → load → extract
-DF304  payment.yaml:21  tasks.pay.with.retry_count
+       pipelines/orders.yaml:12  extract needs load
+       pipelines/orders.yaml:30  transform needs extract
+DF304  pipelines/payment.yaml:21  tasks.pay.with.retry_count
        Unknown parameter "retry_count". Use task-level "retries".
 3 errors in 3 files. Airflow provider checks have not run.
 ```
 
-This is illustrative output for invalid edits. Diagnostics should include a machine-readable code, a path and a source location. The static validator should distinguish a missing catalog entry from a target dependency it cannot verify offline.
+Each [diagnostic](diagnostics.md) has a code, a place in a file, the path of the field and, where possible, a correction. Add `--format json` for tools. The command exits with 1 if there is an error, so it can stop a CI job.
+
+Validation never imports Airflow. The last line says so, because only Airflow can tell whether a connection, a script or a provider works.
+
+### Load the DAGs in Airflow
+
+Install DagFoundry where Airflow runs, and put this file in the DAG folder. It exposes the DAGs at module scope.
+
+```python
+# Airflow only reads files that contain the word "airflow", so keep this comment.
+from dagfoundry import DAGFactory
+
+factory = DAGFactory("pipelines/")
+globals().update(factory.build_all())
+```
+
+A relative path starts at the folder of this file. If any pipeline file has an error, no DAG is built and Airflow shows the errors as an import error of this file. Run `dagfoundry validate` in CI to find them before deployment.
+
+### Test a pipeline without Airflow
+
+```python
+from dagfoundry.testing import PipelineTest
+
+def test_customer_schedule():
+    pipeline = PipelineTest.load("examples/customer.yaml")
+    pipeline.assert_task_exists("extract")
+    pipeline.assert_task_exists("transform")
+    pipeline.assert_dependency("extract", "transform")
+    pipeline.assert_no_cycles()
+    pipeline.assert_schedule("0 2 * * *")
+```
+
+`load` fails with every diagnostic if the file has an error. `assert_dependency` checks a direct entry in `needs`.
 
 ### Review the resolved configuration
+
+**Planned** for v0.2.
 
 ```console
 $ dagfoundry plan --base main
@@ -79,12 +117,17 @@ Review     3 downstream load tasks with unchanged configuration
 
 The [interactive comparison](change-impact.html) shows the same edit and a narrower alternative. Compare resolved plans under the same profile and identify differences in compiler or dependency versions. A missing baseline must be reported explicitly. Never treat an unreadable baseline as an empty fleet.
 
-## CLI and Python reference
+## Commands
 
-| Proposed command | Expected result |
+| Command | What it does |
 | --- | --- |
 | `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
+
+These are planned.
+
+| Command | Expected result |
+| --- | --- |
 | `dagfoundry explain customer_pipeline` | Show effective settings and which layer set each field |
 | `dagfoundry plan --base main` | Compare resolved graphs, schedules, inputs and removals |
 | `dagfoundry graph customer_pipeline` | Render the task graph in Mermaid |
@@ -94,30 +137,9 @@ The [interactive comparison](change-impact.html) shows the same edit and a narro
 | `dagfoundry docs build` | Generate a searchable catalog of DAGs, owners and dependencies |
 | `dagfoundry migrate --from dag-factory` | Report conversion coverage and produce reviewable candidate files separately from the originals |
 
-A proposed Python loader for dynamic creation in an Airflow environment would expose the generated DAGs at module scope.
-
-```python
-from dagfoundry import DAGFactory
-
-factory = DAGFactory("pipelines/")
-globals().update(factory.build_all())
-```
-
-Validate all IDs against the bundle and the registration namespace before publishing. The independent offline testing API could look like this.
-
-```python
-from dagfoundry.testing import PipelineTest
-
-def test_customer_schedule():
-    pipeline = PipelineTest.load("examples/customer.yaml")
-    pipeline.assert_task_exists("extract")
-    pipeline.assert_task_exists("transform")
-    pipeline.assert_dependency("extract", "transform")
-    pipeline.assert_no_cycles()
-    pipeline.assert_schedule("0 2 * * *")
-```
-
 ## Policies and deployment
+
+**Planned** for later versions.
 
 The [policy example](../examples/policies.yaml) illustrates one production team's rules. If applied to the customer example, it should flag the unapproved shell operation and missing timeout settings. These examples intentionally demonstrate review decisions. Require approval outside the YAML file for protected changes.
 

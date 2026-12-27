@@ -1,0 +1,146 @@
+"""Create the Airflow operator of a task, with one adapter for each built-in operation."""
+
+import inspect
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from importlib import import_module
+from operator import attrgetter
+from pathlib import Path
+from typing import Any
+
+from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG, BaseOperator
+
+from dagfoundry.core.models import TaskSpec, thaw_value
+from dagfoundry.registry.builtin import EMPTY, PYTHON_CALLABLE, SHELL, SQL
+from dagfoundry.registry.operations import CallableRegistry
+
+
+class DagBuildError(Exception):
+    """A checked pipeline needs a callable or a file that this environment cannot load."""
+
+
+@dataclass(frozen=True)
+class AdapterInput:
+    """What an adapter needs to create the operator of one task."""
+
+    # Names the task and its pipeline in a message.
+    label: str
+    parameters: Mapping[str, Any]
+    # The arguments that every operator accepts.
+    common: Mapping[str, Any]
+    callables: CallableRegistry
+    # The folder of the pipeline file.
+    folder: Path
+
+
+def _empty(task: AdapterInput) -> BaseOperator:
+    return EmptyOperator(**task.common)
+
+
+def _shell(task: AdapterInput) -> BaseOperator:
+    command = _as_text(task.parameters["command"], BashOperator)
+    # Without a folder, Airflow runs the command in a new temporary one, where no script exists.
+    return BashOperator(bash_command=command, cwd=os.path.abspath(task.folder), **task.common)
+
+
+def _sql(task: AdapterInput) -> BaseOperator:
+    query = task.parameters["query"]
+    if query.endswith(".sql"):
+        query = _read_sql(task, task.folder / query)
+    return SQLExecuteQueryOperator(
+        conn_id=task.parameters["connection"],
+        sql=_as_text(query, SQLExecuteQueryOperator),
+        **task.common,
+    )
+
+
+def _python_callable(task: AdapterInput) -> BaseOperator:
+    name = task.parameters["callable"]
+    arguments = task.parameters.get("arguments", {})
+    function = _load_callable(task, name)
+    _check_argument_names(task, name, function, arguments)
+    return PythonOperator(python_callable=function, op_kwargs=arguments, **task.common)
+
+
+ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
+    (EMPTY.id, EMPTY.version): _empty,
+    (SHELL.id, SHELL.version): _shell,
+    (SQL.id, SQL.version): _sql,
+    (PYTHON_CALLABLE.id, PYTHON_CALLABLE.version): _python_callable,
+}
+
+
+def create_operator(
+    task: TaskSpec, dag: DAG, callables: CallableRegistry, folder: Path
+) -> BaseOperator:
+    """Create the operator of a task and add it to the DAG."""
+    common: dict[str, Any] = {"task_id": task.task_id, "dag": dag}
+    if task.retries is not None:
+        common["retries"] = task.retries
+    return ADAPTERS[task.operation, task.operation_version](
+        AdapterInput(
+            label=f'Task "{task.task_id}" of pipeline "{dag.dag_id}"',
+            parameters={name: thaw_value(value) for name, value in task.parameters.fields},
+            common=common,
+            callables=callables,
+            folder=folder,
+        )
+    )
+
+
+def _as_text(text: str, operator: type[BaseOperator]) -> str:
+    """Keep Airflow from opening a file when a command or a query ends like a file name.
+
+    The added space is what the Airflow documentation advises for BashOperator.
+    """
+    return f"{text} " if text.endswith(tuple(operator.template_ext)) else text
+
+
+def _read_sql(task: AdapterInput, file: Path) -> str:
+    """Read a query here, because Airflow looks next to the DAG's entry file before anywhere else.
+
+    Airflow reads the file at the same moment: each time a machine loads the DAG.
+    """
+    try:
+        return file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise DagBuildError(
+            f'{task.label} cannot read the SQL file "{file}". {_describe(error)}'
+        ) from error
+
+
+def _load_callable(task: AdapterInput, name: str) -> Callable[..., object]:
+    import_path = task.callables.import_path(name)
+    problem = f'{task.label} cannot use the callable "{name}", registered as "{import_path}".'
+    module, _, attribute = import_path.partition(":")
+    try:
+        target: object = attrgetter(attribute)(import_module(module))
+    except Exception as error:  # Importing a project's module can raise anything.
+        raise DagBuildError(f"{problem} {_describe(error)}") from error
+    if not callable(target):
+        raise DagBuildError(f"{problem} It is not callable: {target!r}")
+    return target
+
+
+def _check_argument_names(
+    task: AdapterInput, name: str, function: Callable[..., object], arguments: Mapping[str, object]
+) -> None:
+    """Refuse an argument that the callable does not have. Airflow would silently leave it out."""
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return  # Some callables written in C do not say what they accept.
+    try:
+        # Partial, because Airflow can fill in others, such as `ds`, when the task runs.
+        signature.bind_partial(**arguments)
+    except TypeError as error:
+        raise DagBuildError(f'{task.label} cannot call "{name}": {error}.') from error
+
+
+def _describe(error: Exception) -> str:
+    return f"{type(error).__name__}: {error}"

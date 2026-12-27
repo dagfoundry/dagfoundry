@@ -1,0 +1,7 @@
+# expect: DF305 7:22 tasks.clean.with.callable
+version: 1
+pipeline: {name: unregistered_callable, schedule: null, start_date: "2026-01-01"}
+tasks:
+  clean:
+    uses: python.call@1
+    with: {callable: clean_ordrs}

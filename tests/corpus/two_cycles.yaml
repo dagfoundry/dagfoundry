@@ -1,0 +1,9 @@
+# expect: DF203 7:34 tasks.b.needs
+# expect: DF203 9:34 tasks.d.needs
+version: 1
+pipeline: {name: two_cycles, schedule: null, start_date: "2026-01-01"}
+tasks:
+  a: {uses: empty.run@1, needs: [b]}
+  b: {uses: empty.run@1, needs: [a]}
+  c: {uses: empty.run@1, needs: [d]}
+  d: {uses: empty.run@1, needs: [c]}

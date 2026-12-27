@@ -1,0 +1,5 @@
+# expect: DF102 3:18 pipeline.name
+version: 1
+pipeline: {name: same, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1}

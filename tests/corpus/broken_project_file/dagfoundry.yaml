@@ -1,0 +1,5 @@
+# expect: DF008 5:17 callables.clean_orders
+version: 1
+
+callables:
+  clean_orders: sales.tasks.clean_orders

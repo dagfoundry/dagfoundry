@@ -1,0 +1,9 @@
+# expect: DF006 6:5 tasks.extract.use
+version: 1
+pipeline: {name: misspelled_task_field, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract:
+    use: empty.run@1
+  load:
+    uses: empty.run@1
+    needs: [extract]
