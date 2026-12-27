@@ -34,6 +34,12 @@ tasks:
     needs: [extract]
 ```
 
+## Which files are read
+
+DagFoundry reads each file it is given, and every `.yaml` and `.yml` file inside each folder it is given, at any depth. In a folder it leaves out names that start with a dot, such as `.github`, and links to other folders. A folder with no YAML files is an error, so a wrong path cannot pass as a successful check.
+
+Each file is read once, even if it is reached in more than one way. Files are always taken in the same order, whatever the operating system or the order in which they were given.
+
 ## Top level
 
 | Field | Type | Required | Default | Example | Meaning |

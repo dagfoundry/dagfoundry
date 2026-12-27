@@ -4,7 +4,7 @@
 
 A diagnostic describes one problem in a configuration file. It has a code, a severity, a place in a file and a message. It can also suggest a fix. One run reports every problem it can find, not only the first.
 
-**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. The YAML parser reports DF001 to DF004. The other checks and the `dagfoundry validate` command are not built yet.
+**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. The YAML parser and the search for input files report DF001 to DF005. The other checks and the `dagfoundry validate` command are not built yet.
 
 ## Codes
 
@@ -19,10 +19,11 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 
 | Code | Title | Example | How to fix it |
 | --- | --- | --- | --- |
-| DF001 | Unreadable file | The file does not exist, or it is not UTF-8 text | Check the path and the permissions, or save the file as UTF-8 |
+| DF001 | Unreadable file or folder | The file does not exist, or it is not UTF-8 text | Check the path and the permissions, or save the file as UTF-8 |
 | DF002 | Invalid YAML | `schedule: @daily`, because plain text cannot start with `@` | Correct the text at that place. Quotes often help, as in `"@daily"` |
 | DF003 | Unsupported YAML | A tag such as `!include`, or a key that is not a string, such as `2026:` | Remove the tag, or put quotes around the key |
 | DF004 | Repeated key | `extract` defined twice under `tasks` | Keep one definition, or rename one of them |
+| DF005 | Empty folder | `dagfoundry validate pipelines/` when `pipelines` has no YAML files | Check the path. Files and folders that start with a dot are left out |
 | DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
 | DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract` | Remove one of the listed dependencies |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
