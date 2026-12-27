@@ -6,18 +6,20 @@
 
 *Define. Validate. Plan. Deploy.*
 
-This is a design proposal. The project currently contains planning materials, examples and a Python package scaffold. Version numbers below are milestones, not shipped capabilities.
+This is a design proposal. The project currently contains planning materials, examples and a Python package scaffold. Version numbers below are milestones, not shipped capabilities. Milestones are ordered by dependency and carry no dates.
 
 ## Product decision
 
 Start with the problem a team has when it changes a shared definition. A perfectly valid YAML edit can alter schedules, task inputs or dependencies in many DAGs. A reviewer needs to know **what changes, why, and which workflows are affected** before deployment. DagFoundry should answer those questions locally and in continuous integration.
+
+**Adoption starts read-only.** The first usable release reads an existing dag-factory repository and reports validation errors and change impact. A team converts nothing and installs nothing in Airflow to try it. Native authoring, export and migration follow.
 
 | User | Job | Evidence of success |
 | --- | --- | --- |
 | Data engineer | Write or reuse a pipeline without memorizing provider import paths | Autocomplete, a validated example and a useful correction for an invalid input |
 | Platform engineer | Upgrade a shared operation across a fleet | A versioned operation catalog, exact environment pins and a list of affected DAGs |
 | Pull-request reviewer | Identify risky changes in a large configuration diff | A resolved plan grouped by DAG with links back to definitions |
-| Existing dag-factory user | Evaluate adoption without replacing every DAG | A read-only migration report and a graph comparison for each supported DAG |
+| Existing dag-factory user | Get value before replacing any DAG | A read-only validation and change-impact report on the existing repository, then a migration report and a graph comparison for each supported DAG |
 | Airflow operator | Keep repeated file processing predictable | Reproducible builds, deployment artifacts and import measurements on a matching Airflow installation |
 
 ### Five priorities
@@ -26,23 +28,34 @@ Start with the problem a team has when it changes a shared definition. A perfect
 2. **Change review.** Compare effective pipeline definitions, including inherited values, typed inputs, schedules and removals. Show downstream impact separately from actual configuration changes.
 3. **Reusable operations.** Provide small, typed operation contracts with versioned adapters for providers. Keep centrally registered custom operators possible.
 4. **Readable deployment artifacts.** Offer dynamic DAG construction during development and deterministic Python export for production. Identify all required providers and runtime dependencies.
-5. **A migration path.** Start by reading common dag-factory configurations. Show unsupported features explicitly and require equivalence checks before switching scheduling responsibility.
+5. **A migration path that starts read-only.** Read common dag-factory configurations first, so a team gets validation and change review before converting anything. Show unsupported features explicitly and require equivalence checks before switching scheduling responsibility.
+
+### Not in scope before 1.0
+
+- **Airflow 2.** Teams on Airflow 2 should stay on dag-factory. Revisit after 1.0 if demand justifies a separate compatibility target.
+- **Airflow's runtime.** Scheduling, retries, task execution, persistence and run monitoring stay with Airflow.
+- **Running user code offline.** Offline validation never imports user callables or provider classes.
+- **Other authoring tools.** A visual designer, GitHub integration, a shared template catalog and AI-assisted authoring wait until the compiler is stable. See [Longer term](#longer-term).
 
 ## First acceptance scenario
 
 Use the [shared defaults fixture](https://github.com/astronomer/dag-factory/blob/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232/examples/dags/airflow3/example_dag_factory_default_config.yml) as the reference case. The three DAGs are `machine_learning`, `data_science` and `artificial_intelligence`. Each resolves to `extract → transform → load`. The shared task definition supplies the transformation. Each DAG supplies its own load command.
 
-| Edit | Required plan result |
-| --- | --- |
-| Change the shared transform command | Three modified DAGs, three changed tasks, three separate downstream loads to review |
-| Change only the machine-learning load command | One modified DAG, one changed task, no downstream task |
-| Reformat YAML or move an unchanged source line | No behavioral changes. Updated source locations remain available |
-| Remove a DAG | Show the removed DAG and its former source. Apply the production approval policy |
-| Misspell a dependency or introduce a cycle | Return a failing status and actionable diagnostics. Do not publish an incomplete bundle |
+The fixture is in dag-factory format and stays unmodified, so every row depends on the v0.2 reader. Each row names the milestone that must satisfy it.
+
+| Edit | Required plan result | Required by |
+| --- | --- | --- |
+| Change the shared transform command | Three modified DAGs, three changed tasks, three separate downstream loads to review | v0.2 |
+| Change only the machine-learning load command | One modified DAG, one changed task, no downstream task | v0.2 |
+| Reformat YAML or move an unchanged source line | No behavioral changes. Updated source locations remain available | v0.2 |
+| Remove a DAG | Show the removed DAG and its former source. Apply the production approval policy | v0.2 for the report, v0.6 for the approval policy |
+| Misspell a dependency or introduce a cycle | Return a failing status and actionable diagnostics. Do not publish an incomplete bundle | v0.2 for the diagnostics, v0.4 for the bundle guard |
 
 The [offline demo](change-impact.html) covers the first two cases. Its data comes from isolated source-function checks. Changes to a task's settings do not prove changes in downstream output or imply that historical runs should be repeated.
 
 ## Delivery sequence
+
+Change review comes before breadth. A team should be able to run `plan` on a repository it already has before DagFoundry asks it to write anything in a new format.
 
 ### v0.1 · Prove the compiler end to end
 
@@ -51,39 +64,58 @@ The [offline demo](change-impact.html) covers the first two cases. Its data come
 - Separate the parser, schema checks, dependency resolution and normalized immutable model from the Airflow adapter.
 - Implement a small built-in operation set. Start with empty and shell tasks, then SQL and registered Python callables. Keep arbitrary imports out of offline validation.
 - Provide `init`, `validate` and a basic in-memory builder. Make the canonical plan serializable immediately so that later comparison work needs no redesign.
+- Give every diagnostic a stable code from the first release. Start the corpus of invalid edits used to measure diagnostics.
 - Build a three-task pipeline under a pinned Airflow 3 environment. Verify the same graph without Airflow through static tests.
+- Start recruiting one or two pilot teams with real dag-factory repositories.
 
 **Exit criterion.** A contributor can validate an example offline, fix an unknown reference from the diagnostic, and load the resulting DAG with the expected IDs and edges in Airflow. No scheduler or database is needed for the offline path.
 
-### v0.2 · Reuse definitions across teams
+### v0.2 · Review changes in an existing dag-factory repository
+
+- Ship a read-only reader for a documented dag-factory subset: plain operators, shared defaults and task overrides by ID. Report every unsupported construct with its location. Never modify the source files.
+- Keep operator import paths and arguments symbolic. Do not import operator classes, expand environment variables or construct Python objects while reading.
+- Track where every resolved field came from, including the defaults file and the override that won. Store origins in the source map, outside the canonical plan.
+- Release a minimal `plan`. Compare two revisions of the resolved model under the same target settings. Report added, removed and modified DAGs and tasks, the origin of each change and the downstream tasks to review. Produce human-readable output and structured JSON, with a failing status for invalid input.
+- Check the reader against dag-factory itself. For every supported fixture, the resolved model must match the DAGs that the pinned dag-factory release builds in a pinned Airflow environment, apart from values the reader deliberately keeps symbolic.
+- Run the report on at least one real repository: a pilot's, or a public one until a pilot is available. Start the adoption corpus from those configurations.
+
+**Exit criterion.** The v0.2 rows of the first acceptance scenario pass on the unmodified fixture. The reader agrees with dag-factory on every supported fixture. A team can run `plan` on its existing repository without converting a file or installing DagFoundry in Airflow.
+
+### v0.3 · Reuse definitions across teams
 
 - Introduce parameterized templates, explicit inheritance, profiles for development and production, typed variables, and an operation registry with stable names and versions.
-- Track where every inherited field came from. Document precedence, removal and list replacement rules, including the difference between an absent value and an explicit empty collection.
+- Define the lock manifest that pins each operation major version to an exact implementation and provider version.
+- Reuse the v0.2 origin tracking for native layers. Document precedence, removal and list replacement rules, including the difference between an absent value and an explicit empty collection.
 - Generate JSON Schema for editors and provide an initial `explain` command.
-- Prototype a normalized diff in CI using the two scenarios in the interactive demo. Start a read-only reader for the corresponding dag-factory subset.
+- Extend `plan` to the native format. Compare both revisions under the same profile.
 
-**Exit criterion.** Two [instances](../examples/ingestion.yaml) share one [template](../examples/templates/database_ingestion.yaml). The first acceptance scenario passes and an unrelated template edit leaves the other plans unchanged.
+**Exit criterion.** Two [instances](../examples/ingestion.yaml) share one [template](../examples/templates/database_ingestion.yaml). An edit to the shared template shows both instances in the plan, and an unrelated template edit leaves both plans unchanged.
 
-### v0.3 · Broaden Airflow coverage
+### v0.4 · Make changes reviewable in pull requests
 
-- Add nested TaskGroups, TaskFlow decorators, dynamic mapping with partial arguments, callbacks, schedules, sensors, assets and provider adapters.
+- Complete `plan` and `explain`. Include changes to defaults, dependencies, schedules, typed inputs, provider bindings and task deletion, with the reason for each change and its source.
+- Add Markdown output suitable for pull requests alongside the human-readable and JSON formats.
+- Redact fields that the operation catalog or project policy marks as sensitive, in every report format. Redaction ships with the pull-request output, not after it.
+- Release Mermaid graphs, generated documentation and readable Python export.
+- Validate exported Python in a clean target environment with an explicit runtime dependency list. Refuse to write a bundle when validation fails.
+
+**Exit criterion.** Compilation is repeatable, unrelated formatting creates no behavioral diff, and both dynamic and exported DAGs produce equivalent supported graphs. A report built from a fixture with sensitive fields contains none of their values.
+
+### v0.5 · Broaden Airflow coverage in increments
+
+Deliver this milestone as a series of point releases, one construct at a time, in the order the pilot workloads need them.
+
+- The constructs are nested TaskGroups, sensors, schedules and assets, callbacks, TaskFlow decorators, dynamic mapping with partial arguments, and provider adapters.
+- Each increment ships the schema, the Airflow adapter, `plan` and export support, a golden fixture and a real Airflow integration check together.
 - Model explicit control dependencies and output references separately. Qualify group IDs consistently and keep mapped expansion symbolic until execution.
-- Add runtime tests for representative providers. Build against the public Airflow 3 SDK and document supported combinations.
+- Build against the public Airflow 3 SDK and document supported combinations.
+- Publish the support list with each release. Until a construct ships, reject it with a diagnostic at its original location.
 
-**Exit criterion.** Golden fixtures and real Airflow integration checks agree on DAG IDs, fully qualified task IDs, mapped inputs, graph edges and effective scheduling settings. Reject unsupported constructs with their original locations.
+**Exit criterion.** The support list covers every construct the pilot workloads use. For each listed construct, golden fixtures and real Airflow integration checks agree on DAG IDs, fully qualified task IDs, mapped inputs, graph edges and effective scheduling settings. Unlisted constructs are rejected with their original locations.
 
-### v0.4 · Make changes reviewable
+### v0.6 · Support production review and scale
 
-- Release `plan`, `explain`, Mermaid graphs, generated documentation and readable Python export.
-- Compare the base and proposed revisions under the same target profile. Include changes to defaults, dependencies, schedules, typed inputs, provider bindings and task deletion.
-- Produce human-readable output, structured JSON for CI and Markdown suitable for pull requests. Include the reason for each change and its source.
-- Validate exported Python in a clean target environment with an explicit runtime dependency list.
-
-**Exit criterion.** Compilation is repeatable, unrelated formatting creates no behavioral diff, and both dynamic and exported DAGs produce equivalent supported graphs.
-
-### v0.5 · Support production review and scale
-
-- Introduce policy checks, operation allowlists, retry and timeout limits, redacted reports and approval rules for destructive changes.
+- Introduce policy checks, operation allowlists, retry and timeout limits and approval rules for destructive changes.
 - Index template and operation dependencies for incremental compilation. Invalidate changes to code, compiler version, configuration, profiles and provider locks.
 - Produce CI examples and publish measured import and compilation benchmarks. Retain the last successful bundle if a new build fails.
 
@@ -92,7 +124,7 @@ The [offline demo](change-impact.html) covers the first two cases. Its data come
 ### v1.0 · Stable adoption
 
 - Freeze the public schema and Python API with documented versioning and deprecation rules.
-- Ship the supported dag-factory migration subset, incompatibility report, migration guide and parity checks. Include rollback instructions.
+- Ship conversion for the supported dag-factory subset, built on the v0.2 reader. Include the incompatibility report, migration guide, parity checks and rollback instructions.
 - Publish the tested Python, Airflow and provider matrix, examples, benchmark method, packaging documentation and release process.
 
 **Exit criterion.** A team can migrate one workflow in isolation, verify behavior, and revert without running two schedulers for the same work. Every advertised feature has a test and example.
@@ -103,20 +135,47 @@ Evaluate a visual designer, GitHub integration, shared template catalog and opti
 
 ## How to decide whether DagFoundry is better
 
-| Dimension | Proposed measurement |
-| --- | --- |
-| Diagnostics | Test misspellings, duplicate keys and IDs, incompatible operation arguments, and cycles. Verify stable error codes, source paths, positions and corrective guidance |
-| Compatibility | Compare task and DAG identities, graph structure, schedules, time zones, catchup, retries, timeouts, templates, mappings and callable bindings. Record unsupported paths explicitly |
-| Change accuracy | Compare expected versus reported changed DAGs, direct task changes and downstream review sets. Include edits with no semantic effect |
-| Performance | At 10, 100, 1,000 and 5,000 DAGs, measure cold and warm builds, full DAG imports, one-DAG import, peak memory and a single-template edit |
-| Reproducibility | Rebuild in a clean checkout with the same inputs and dependency pins. Compare canonical plans and artifact hashes |
-| Adoption | Measure how many existing configurations convert without manual work and how many need a documented change |
+Each dimension has a proposed target and a milestone from which it is reported. The targets are proposals until the first results exist.
+
+| Dimension | Proposed measurement | Proposed target | Reported from |
+| --- | --- | --- | --- |
+| Diagnostics | Test misspellings, duplicate keys and IDs, incompatible operation arguments, and cycles. Verify stable error codes, source paths, positions and corrective guidance | Every case in the invalid-edit corpus returns the expected code and source location, with no derivative errors | v0.1 |
+| Compatibility | Compare task and DAG identities, graph structure, schedules, time zones, catchup, retries, timeouts, templates, mappings and callable bindings. Record unsupported paths explicitly | Zero unexplained differences in the compared fields for supported fixtures | v0.2 for the reader, v0.5 for native constructs |
+| Change accuracy | Compare expected versus reported changed DAGs, direct task changes and downstream review sets. Include edits with no semantic effect | On the seeded edit corpus: no missed direct change, no change reported for an edit with no semantic effect, and downstream review sets that match exactly | v0.2 |
+| Performance | At 10, 100, 1,000 and 5,000 DAGs, measure cold and warm builds, full DAG imports, one-DAG import, peak memory and a single-template edit | No speedup target. In dynamic mode, each entry file imports within the target environment's `dagbag_import_timeout` at every fleet size, or the documentation states the size at which compiled mode is required | v0.6 |
+| Reproducibility | Rebuild in a clean checkout with the same inputs and dependency pins. Compare canonical plans and artifact hashes | Identical canonical plans and artifact hashes | v0.4, and v0.6 for clean versus incremental builds |
+| Adoption | Measure how many existing configurations convert without manual work and how many need a documented change | No threshold yet. Set the v1.0 threshold from the v0.2 corpus results | v0.2 |
 
 Benchmark matched workloads on the same hardware with the same Airflow, Python and provider versions. Publish the fixtures, run counts, medians, tail latency and failures. Separate build time from Airflow import time and task runtime. No speedup has been established.
 
+The import limit is `dagbag_import_timeout` in the `[core]` section, 30 seconds by default in the [Airflow 3.4.1 configuration reference](https://airflow.apache.org/docs/apache-airflow/stable/configurations-ref.html). Measure against the value the target environment actually sets.
+
+## Schema stability before 1.0
+
+This is the proposed rule for schema changes while milestones are still landing.
+
+- `version: 1` names the schema family. Before the 1.0 release it can change incompatibly between minor releases.
+- Each breaking change gets a changelog entry and a diagnostic that names the old field and its replacement.
+- `plan` builds the base and proposed revisions with the same compiler version, so a schema change never appears as a pipeline change.
+- From 1.0, `version: 1` is frozen. A later breaking change requires `version: 2` and a documented deprecation period.
+
+## Risks
+
+| Risk | Response |
+| --- | --- |
+| The reader resolves a dag-factory configuration differently from dag-factory, so a plan is wrong | Check parity against the pinned dag-factory release from v0.2. Report unsupported constructs instead of guessing |
+| Airflow 3 public interfaces change between releases | Use only the public SDK. Run the integration job for each supported release and publish the tested matrix |
+| dag-factory adds its own validation or change review | Re-check the pinned comparison at each milestone. The read-only reader keeps DagFoundry useful alongside dag-factory |
+| Versioned provider adapters cost more to maintain than expected | Keep the first-party set small and chosen from pilot workloads. Publish coverage per adapter and keep custom registration available |
+| The coverage milestone grows without limit | Ship it in increments with a published support list and reject everything else explicitly |
+| No pilot team is available | Use public dag-factory repositories for the corpus and state that the results come from public examples |
+
 ## Decisions still open
 
-- Test Python 3.11+ with selected Airflow 3 releases first. Decide whether demand justifies a separate Airflow 2 compatibility target.
-- Choose a license before distribution. Apache 2.0 was proposed. Keep the implementation independent and review attribution if reusing any upstream code.
-- Confirm the availability of the DagFoundry name, GitHub organization, PyPI project and domain before public launch. Local project creation reserves none of them.
-- Decide which providers warrant first-party adapters based on pilot workloads. Publish separate coverage for offline schema checks, real operator construction and export.
+| Decision | Needed by | Current proposal |
+| --- | --- | --- |
+| Project name. Confirm the availability of the name, GitHub organization, PyPI project and domain. Local project creation reserves none of them | v0.1 exit, because the package name, CLI name and `DF` diagnostic prefix depend on it | DagFoundry |
+| License | Before the repository is public or anything is distributed | Apache 2.0. Keep the implementation independent and review attribution if reusing any upstream code |
+| Python and Airflow versions for the first test matrix | v0.1, for the pinned environment | Python 3.11+ with selected Airflow 3 releases |
+| First-party provider adapters | After the v0.2 pilot results and before v0.5 | Choose from pilot workloads. Publish separate coverage for offline schema checks, real operator construction and export |
+| Airflow 2 support | After 1.0 | Out of scope until then. Decide whether demand justifies a separate compatibility target |
