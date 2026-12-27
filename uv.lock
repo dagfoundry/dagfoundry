@@ -820,6 +820,7 @@ dependencies = [
     { name = "rich" },
     { name = "ruamel-yaml" },
     { name = "typer" },
+    { name = "tzdata" },
 ]
 
 [package.dev-dependencies]
@@ -844,6 +845,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.9" },
     { name = "ruamel-yaml", specifier = ">=0.18.6" },
     { name = "typer", specifier = ">=0.16" },
+    { name = "tzdata", specifier = ">=2025.2" },
 ]
 
 [package.metadata.requires-dev]

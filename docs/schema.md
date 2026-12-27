@@ -2,11 +2,11 @@
 
 [Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Authoring](authoring.md)
 
-**Specification for v0.1.** This page lists every field a pipeline file can contain. Validation is not implemented yet. Before the 1.0 release the schema can change between minor releases, as described in [Schema stability before 1.0](plan.md#schema-stability-before-10).
+**Specification for v0.1.** This page lists every field a pipeline file can contain. Before the 1.0 release the schema can change between minor releases, as described in [Schema stability before 1.0](plan.md#schema-stability-before-10).
 
 ## A complete file
 
-One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which uses every field on this page.
+One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which uses every field on this page except `retries`.
 
 ```yaml
 version: 1
@@ -68,7 +68,7 @@ The defaults for `timezone` and `catchup` are fixed here. Airflow can change its
 
 | Value | Example | Meaning |
 | --- | --- | --- |
-| Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week |
+| Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week. Numbers are checked offline. Names such as `MON` are left for Airflow to check |
 | Preset | `"@daily"` | One of `@once`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
 | Null | `null` | Never runs on its own. Someone or something has to trigger it |
 
@@ -85,6 +85,7 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `uses` | string | Yes | | `shell.run@1` | The operation to run, written as `<operation>@<major version>` |
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
 | `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish successfully first. Their order has no meaning |
+| `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
 
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
 
@@ -107,4 +108,4 @@ These appear in the design documents and examples. Version 1 files reject them u
 | Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
 | Task groups, sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
 | Passing an output to another task with `{from: extract, output: records}` | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments), although the v0.3 [template example](../examples/templates/database_ingestion.yaml) already uses it |
-| `retries` and timeouts on a task | Not assigned to a milestone yet |
+| Timeouts on a task | Not assigned to a milestone yet |

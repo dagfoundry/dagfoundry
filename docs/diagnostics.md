@@ -4,7 +4,7 @@
 
 A diagnostic describes one problem in a configuration file. It has a code, a severity, a place in a file and a message. It can also suggest a fix. One run reports every problem it can find, not only the first.
 
-**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. The YAML parser and the search for input files report DF001 to DF005. The other checks and the `dagfoundry validate` command are not built yet.
+**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. Reading files and checking their shape report DF001 to DF009. The other checks and the `dagfoundry validate` command are not built yet.
 
 ## Codes
 
@@ -24,6 +24,10 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF003 | Unsupported YAML | A tag such as `!include`, or a key that is not a string, such as `2026:` | Remove the tag, or put quotes around the key |
 | DF004 | Repeated key | `extract` defined twice under `tasks` | Keep one definition, or rename one of them |
 | DF005 | Empty folder | `dagfoundry validate pipelines/` when `pipelines` has no YAML files | Check the path. Files and folders that start with a dot are left out |
+| DF006 | Unknown field | `scheduel: "@daily"` | Correct the name. The [schema](schema.md) lists every field |
+| DF007 | Missing field | A pipeline without `start_date` | Add the field |
+| DF008 | Invalid value | `catchup: "false"`, or `timezone: Paris` | Use a value that the [schema](schema.md) allows |
+| DF009 | Unsupported schema version | `version: 2` | Use `version: 1`, or a DagFoundry release that knows the version |
 | DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
 | DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract` | Remove one of the listed dependencies |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |

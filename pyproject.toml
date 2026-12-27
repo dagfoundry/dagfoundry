@@ -21,6 +21,7 @@ dependencies = [
     "rich>=13.9",
     "ruamel.yaml>=0.18.6",
     "typer>=0.16",
+    "tzdata>=2025.2",
 ]
 
 [project.scripts]

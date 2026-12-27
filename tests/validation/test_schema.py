@@ -1,0 +1,305 @@
+"""Checks on the shape of a pipeline file."""
+
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
+from dagfoundry.parsers.yaml import parse_yaml
+from dagfoundry.validation.schema import (
+    CheckedFile,
+    PipelineFile,
+    PipelineSettings,
+    TaskSettings,
+    UsableTask,
+    check_pipeline_file,
+    field_names,
+)
+
+ROOT = Path(__file__).parents[2]
+PIPELINE = 'pipeline: {name: a, schedule: null, start_date: "2026-01-01"}\n'
+TASKS = "tasks: {t: {uses: empty.run@1}}\n"
+
+
+def check(folder: Path, content: str) -> tuple[CheckedFile | None, tuple[Diagnostic, ...]]:
+    file = folder / "pipeline.yaml"
+    file.write_text(content, encoding="utf-8")
+    collector = DiagnosticCollector()
+    parsed = parse_yaml(file, collector)
+    assert parsed is not None, collector.diagnostics
+    return check_pipeline_file(parsed, collector), collector.diagnostics
+
+
+def content_of(folder: Path, content: str) -> PipelineFile:
+    checked, diagnostics = check(folder, content)
+    assert diagnostics == ()
+    assert checked is not None and checked.content is not None
+    return checked.content
+
+
+def the_problem(folder: Path, content: str) -> tuple[str, int | None, str, str | None]:
+    """Return the code, line, message and suggestion of the only problem in a file."""
+    _, (diagnostic,) = check(folder, content)
+    return (
+        diagnostic.code,
+        diagnostic.location.line,
+        diagnostic.message,
+        diagnostic.suggestion,
+    )
+
+
+def in_pipeline(field: str) -> str:
+    """Write a valid file with one field of `pipeline` set or replaced, on line 6."""
+    required = ("name: a", "schedule: null", "start_date: 2026-01-01")
+    others = [line for line in required if line.split(":")[0] != field.split(":")[0]]
+    padding = ["# Keeps the line number."] * (3 - len(others))
+    lines = [f"  {line}" for line in (*padding, *others, field)]
+    return "\n".join(["version: 1", "pipeline:", *lines, TASKS])
+
+
+def in_task(field: str) -> str:
+    """Write a valid file with one more field in a task, on line 6."""
+    return f"version: 1\n{PIPELINE}tasks:\n  t:\n    uses: empty.run@1\n    {field}\n"
+
+
+def test_the_customer_example_is_valid(tmp_path: Path) -> None:
+    content = content_of(tmp_path, (ROOT / "examples/customer.yaml").read_text(encoding="utf-8"))
+    assert content.pipeline.name == "customer_pipeline"
+    assert content.pipeline.start_date == date(2026, 1, 1)
+    assert content.tasks["transform"].needs == ["extract"]
+    assert content.tasks["extract"].parameters == {
+        "connection": "postgres_default",
+        "query": "sql/extract.sql",
+    }
+
+
+def test_optional_fields_have_the_documented_defaults(tmp_path: Path) -> None:
+    content = content_of(tmp_path, f"version: 1\n{PIPELINE}{TASKS}")
+    pipeline = content.pipeline
+    assert (pipeline.timezone, pipeline.catchup, pipeline.owner, pipeline.tags) == (
+        "UTC", False, None, [],
+    )  # fmt: skip
+    task = content.tasks["t"]
+    assert (task.parameters, task.needs, task.retries) == ({}, [], None)
+
+
+def test_the_docs_list_every_field() -> None:
+    page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
+    documented = re.findall(r"^\| `(\w+)` \| .* \| (Yes|No) \|", page, flags=re.MULTILINE)
+    models = (PipelineFile, PipelineSettings, TaskSettings)
+    assert documented == [
+        (name, "Yes" if field.is_required() else "No")
+        for model in models
+        for name, field in zip(field_names(model), model.model_fields.values(), strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "start_date: 2026-01-01",
+        'start_date: "2026-01-01"',
+        "timezone: Europe/Paris",
+        "name: sales.daily_load-2",
+        f"name: {'a' * 250}",
+        f"tags: [{'t' * 100}]",
+        "tags: []",
+    ],
+)
+def test_these_pipeline_values_are_valid(tmp_path: Path, field: str) -> None:
+    content_of(tmp_path, in_pipeline(field))
+
+
+def test_a_misspelled_field_has_a_location_and_a_suggestion(tmp_path: Path) -> None:
+    content = "version: 1\npipeline:\n  name: a\n  start_date: 2026-01-01\n  scheduel: null\n"
+    checked, (diagnostic,) = check(tmp_path, content + TASKS)
+    assert checked is not None and checked.content is None
+    assert diagnostic.code == "DF006"
+    assert (diagnostic.location.line, diagnostic.location.column) == (5, 3)
+    assert diagnostic.path == ("pipeline", "scheduel")
+    assert diagnostic.message == 'Unknown field "scheduel".'
+    # The required "schedule" is missing too, but that is the same mistake.
+    assert diagnostic.suggestion == 'Did you mean "schedule"?'
+
+
+@pytest.mark.parametrize(
+    ("field", "message", "suggestion"),
+    [
+        ("name: 42", "Expected a string, found an integer.", "Put quotes around it."),
+        ("name: my pipeline", '"my pipeline" is not a valid DAG ID.', "Use up to 250 letters"),
+        ("name: données", '"données" is not a valid DAG ID.', "Use up to 250 letters"),
+        ('name: "a\\n"', '"a\n" is not a valid DAG ID.', "Use up to 250 letters"),
+        (f"name: {'a' * 251}", "is not a valid DAG ID.", "Use up to 250 letters"),
+        ("name:", "Expected a string, found null.", "Give it a value"),
+        ("schedule: 5", "Expected a string, found an integer.", "Put quotes around it."),
+        ("schedule: 0 25 * * *", '"25" is not a valid hour', "Use numbers from 0 to 23"),
+        ("start_date: 2026-01-01 02:00:00", "Expected a date, found a date and time.", None),
+        ("start_date: January", '"January" is not a date.', 'Write it like "2026-01-31".'),
+        ('start_date: "2026-02-30"', '"2026-02-30" is not a date.', 'Write it like "2026-01-31".'),
+        ("start_date: 20260101", "Expected a date, found an integer.", None),
+        ('start_date: "20260101"', '"20260101" is not a date.', 'Write it like "2026-01-31".'),
+        # Located at the key. The mapping itself starts on the next line.
+        ("catchup:\n    a: 1", "Expected a boolean, found a mapping.", "Write true or false"),
+        ("timezone: europe/paris", 'Unknown time zone "europe/paris".', '"Europe/Paris"?'),
+        ("timezone: ../etc", 'Unknown time zone "../etc".', None),
+        ('catchup: "false"', "Expected a boolean, found a string.", "Write true or false"),
+        ("catchup: yes", "Expected a boolean, found a string.", "Write true or false"),
+        ("owner: null", "Expected a string, found null.", "or remove the field"),
+        ("tags: sales", "Expected a list, found a string.", "Write [sales]."),
+        ("tags: [a, 1]", "Expected a string, found an integer.", "Put quotes around it."),
+        (f"tags: [{'t' * 101}]", "The tag is longer than 100 characters.", "Shorten it."),
+    ],
+)
+def test_an_invalid_pipeline_value_is_explained(
+    tmp_path: Path, field: str, message: str, suggestion: str | None
+) -> None:
+    code, line, found_message, found_suggestion = the_problem(tmp_path, in_pipeline(field))
+    assert (code, line) == ("DF008", 6)
+    assert message in found_message
+    if suggestion is not None:
+        assert found_suggestion is not None and suggestion in found_suggestion
+
+
+@pytest.mark.parametrize(
+    ("field", "message", "suggestion"),
+    [
+        ("with: [a]", "Expected a mapping, found a list.", None),
+        ("needs: extract", "Expected a list, found a string.", "Write [extract]."),
+        ("needs:", "Expected a list, found null.", "Give it a value, or remove the field"),
+        ("needs: [1]", "Expected a string, found an integer.", "Put quotes around it."),
+        ("retries: -1", "Expected 0 or more, found -1.", None),
+        ("retries: 1.5", "Expected an integer, found a number.", None),
+        ("retries: true", "Expected an integer, found a boolean.", None),
+        ('retries: "3"', "Expected an integer, found a string.", "Remove the quotes."),
+        ("retries:", "Expected an integer, found null.", "Give it a value, or remove the field"),
+    ],
+)
+def test_an_invalid_task_value_is_explained(
+    tmp_path: Path, field: str, message: str, suggestion: str | None
+) -> None:
+    code, line, found_message, found_suggestion = the_problem(tmp_path, in_task(field))
+    assert (code, line, found_message) == ("DF008", 6, message)
+    if suggestion is not None:
+        assert found_suggestion is not None and suggestion in found_suggestion
+
+
+@pytest.mark.parametrize(
+    ("content", "code", "line", "message", "suggestion"),
+    [
+        ("", "DF008", None, "The file is empty.", None),
+        ("- a\n", "DF008", 1, "Expected a mapping, found a list.", None),
+        (f"{PIPELINE}{TASKS}", "DF007", 1, 'Missing field "version".', None),
+        (f"version: 1\n{TASKS}", "DF007", 1, 'Missing field "pipeline".', None),
+        (f"version: 1\n{PIPELINE}", "DF007", 1, 'Missing field "tasks".', None),
+        (
+            f'version: "1"\n{PIPELINE}{TASKS}',
+            "DF008",
+            1,
+            "Expected an integer, found a string.",
+            "Remove the quotes.",
+        ),
+        (
+            f"version: 1\n{PIPELINE}tasks: {{}}\n",
+            "DF008",
+            3,
+            "A pipeline needs at least one task.",
+            None,
+        ),
+        (
+            f"version: 1\n{PIPELINE}tasks:\n  t:\n    retries: 1\n",
+            "DF007",
+            4,
+            'Missing field "uses".',
+            None,
+        ),
+        (
+            f"version: 1\n{PIPELINE}tasks:\n  load.all: {{uses: empty.run@1}}\n",
+            "DF008",
+            4,
+            '"load.all" is not a valid task ID.',
+            'Use up to 250 letters, digits, "_" and "-".',
+        ),
+        (
+            f"version: 1\n{PIPELINE}tasks:\n  t:\n",
+            "DF008",
+            4,
+            "Expected a mapping, found null.",
+            "Give it a value, or remove the field if it is optional.",
+        ),
+    ],
+)
+def test_a_problem_with_the_layout_is_located(
+    tmp_path: Path,
+    content: str,
+    code: str,
+    line: int | None,
+    message: str,
+    suggestion: str | None,
+) -> None:
+    assert the_problem(tmp_path, content) == (code, line, message, suggestion)
+
+
+def test_an_unsupported_version_is_the_only_problem_reported(tmp_path: Path) -> None:
+    checked, (diagnostic,) = check(tmp_path, "version: 2\nanything: {else: true}\n")
+    assert checked is None
+    assert (diagnostic.code, diagnostic.location.column) == ("DF009", 10)
+    assert diagnostic.message == "Schema version 2 is not supported."
+
+
+def test_all_problems_in_a_file_are_reported_together(tmp_path: Path) -> None:
+    content = (
+        "version: 1\n"
+        "pipeline:\n"
+        "  schedule: '@dialy'\n"
+        "  start_date: 2026-01-01\n"
+        "tasks:\n"
+        "  a:\n"
+        "    use: empty.run@1\n"
+        "    needs: [1]\n"
+        "extra: 1\n"
+    )
+    _, diagnostics = check(tmp_path, content)
+    assert [(d.code, d.location.line, ".".join(map(str, d.path))) for d in diagnostics] == [
+        ("DF007", 2, "pipeline.name"),
+        ("DF008", 3, "pipeline.schedule"),
+        ("DF006", 7, "tasks.a.use"),
+        ("DF008", 8, "tasks.a.needs.0"),
+        ("DF006", 9, "extra"),
+    ]
+
+
+def test_later_checks_get_the_parts_without_problems(tmp_path: Path) -> None:
+    content = (
+        "version: 1\n"
+        "pipeline: {name: a, schedule: 5, start_date: 2026-01-01}\n"
+        "tasks:\n"
+        "  good: {uses: empty.run@1, needs: [bad_needs]}\n"
+        "  bad_needs: {uses: empty.run@1, needs: [1], with: {x: 1}}\n"
+        "  bad_with: {uses: empty.run@1, with: 3}\n"
+        "  no_uses: {retries: -1}\n"
+        "  not_a_task: 7\n"
+    )
+    checked, _ = check(tmp_path, content)
+    assert checked is not None
+    assert checked.content is None
+    assert checked.dag_id == "a"
+    assert checked.tasks == {
+        "good": UsableTask("empty.run@1", {}, ["bad_needs"]),
+        "bad_needs": UsableTask("empty.run@1", {"x": 1}, None),
+        "bad_with": UsableTask("empty.run@1", None, []),
+        "no_uses": UsableTask(None, {}, []),
+        "not_a_task": UsableTask(None, None, None),
+    }
+
+
+@pytest.mark.parametrize("name", ["name: 1", "name: a b"])
+def test_an_invalid_dag_id_is_not_passed_on(tmp_path: Path, name: str) -> None:
+    checked, _ = check(tmp_path, in_pipeline(name))
+    assert checked is not None and checked.dag_id is None
+
+
+def test_braces_in_a_value_are_kept_in_the_message(tmp_path: Path) -> None:
+    _, _, message, _ = the_problem(tmp_path, in_pipeline('name: "{x}{0}"'))
+    assert message == '"{x}{0}" is not a valid DAG ID.'

@@ -1,0 +1,43 @@
+"""Words and phrases that the messages of different checks share."""
+
+import difflib
+from collections.abc import Iterable
+from datetime import date, datetime
+
+# The first match wins: bool is a subclass of int, and datetime of date.
+_TYPE_NAMES: tuple[tuple[type, str], ...] = (
+    (type(None), "null"),
+    (bool, "boolean"),
+    (int, "integer"),
+    (float, "number"),
+    (str, "string"),
+    (dict, "mapping"),
+    (list, "list"),
+    (datetime, "date and time"),
+    (date, "date"),
+)
+
+
+def type_name(value: object) -> str:
+    """Name the type of a value the way a YAML author would."""
+    for python_type, name in _TYPE_NAMES:
+        if isinstance(value, python_type):
+            return name
+    return type(value).__name__
+
+
+def with_article(noun: str) -> str:
+    """Put "a" or "an" before a type name. Null needs neither."""
+    if noun == "null":
+        return noun
+    return f"an {noun}" if noun[0] in "aeiou" else f"a {noun}"
+
+
+def closest(name: str, options: Iterable[str]) -> str | None:
+    """Return the option that a misspelled name most likely meant, if any is close."""
+    return next(iter(difflib.get_close_matches(name, list(options), n=1)), None)
+
+
+def did_you_mean(option: str | None) -> str | None:
+    """Turn the result of `closest` into a suggestion."""
+    return None if option is None else f'Did you mean "{option}"?'

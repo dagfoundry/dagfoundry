@@ -55,6 +55,24 @@ class ParsedFile:
     key_locations: Mapping[LogicalPath, SourceLocation]
     value_locations: Mapping[LogicalPath, SourceLocation]
 
+    def locate(self, path: LogicalPath) -> SourceLocation:
+        """Find a field by its key, and a list item by its value.
+
+        For a field that is missing, find the closest mapping or list around it.
+        """
+        while path:
+            for locations in (self.key_locations, self.value_locations):
+                if path in locations:
+                    return locations[path]
+            path = path[:-1]
+        return self.value_locations.get((), SourceLocation(self.file))
+
+    def locate_value(self, path: LogicalPath) -> SourceLocation:
+        """Find a value, or its key if the value is a list or mapping on the lines below it."""
+        field = self.locate(path)
+        value = self.value_locations.get(path, field)
+        return value if value.line == field.line else field
+
 
 def parse_yaml(path: Path, collector: DiagnosticCollector) -> ParsedFile | None:
     """Parse one file. Report any problem to the collector and return None."""

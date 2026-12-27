@@ -4,25 +4,13 @@ import math
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
+from dagfoundry.core.wording import type_name
+
 # The ID is loose on purpose, so that "Shell.run@1" is an unknown operation and not a malformed one.
 _REFERENCE = re.compile(r"[^@\s]+@[1-9][0-9]*")
-
-# The first match wins: bool is a subclass of int, and datetime of date.
-_TYPE_NAMES: tuple[tuple[type, str], ...] = (
-    (type(None), "null"),
-    (bool, "boolean"),
-    (int, "integer"),
-    (float, "number"),
-    (str, "string"),
-    (dict, "mapping"),
-    (list, "list"),
-    (datetime, "date and time"),
-    (date, "date"),
-)
 
 
 class ParameterType(Enum):
@@ -175,9 +163,9 @@ def _value_problems(
         if isinstance(value, dict):
             yield from _json_problems(value, path)
         else:
-            yield _wrong_type(path, parameter.type.value, _describe(value))
+            yield _wrong_type(path, parameter.type.value, type_name(value))
     elif not isinstance(value, str):
-        yield _wrong_type(path, parameter.type.value, _describe(value))
+        yield _wrong_type(path, parameter.type.value, type_name(value))
     elif parameter.type is ParameterType.CALLABLE_NAME and value not in callables.names():
         yield ParameterProblem(
             ParameterProblemKind.UNREGISTERED_CALLABLE,
@@ -193,7 +181,7 @@ def _json_problems(
     if isinstance(value, dict | list):
         # A YAML alias can put a mapping or list inside itself.
         if id(value) in parents:
-            yield _wrong_type(path, "JSON value", f"{_describe(value)} that contains itself")
+            yield _wrong_type(path, "JSON value", f"{type_name(value)} that contains itself")
             return
         parents = (*parents, id(value))
     if isinstance(value, dict):
@@ -209,7 +197,7 @@ def _json_problems(
         if not math.isfinite(value):
             yield _wrong_type(path, "JSON value", f"number {value}")
     elif value is not None and not isinstance(value, str | int):
-        yield _wrong_type(path, "JSON value", _describe(value))
+        yield _wrong_type(path, "JSON value", type_name(value))
 
 
 def _wrong_type(path: tuple[str | int, ...], expected: str, found: str) -> ParameterProblem:
@@ -217,12 +205,4 @@ def _wrong_type(path: tuple[str | int, ...], expected: str, found: str) -> Param
 
 
 def _wrong_key(path: tuple[str | int, ...], key: object) -> ParameterProblem:
-    return _wrong_type(path, "string key", f"{_describe(key)} key {key}")
-
-
-def _describe(value: object) -> str:
-    """Name a type the way a YAML author would."""
-    for python_type, name in _TYPE_NAMES:
-        if isinstance(value, python_type):
-            return name
-    return type(value).__name__
+    return _wrong_type(path, "string key", f"{type_name(key)} key {key}")
