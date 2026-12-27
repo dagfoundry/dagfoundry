@@ -18,6 +18,7 @@ CODES: Mapping[str, str] = MappingProxyType(
         "DF001": "Unreadable file",
         "DF002": "Invalid YAML",
         "DF003": "Unsupported YAML",
+        "DF004": "Repeated key",
         "DF101": "Unknown reference",
         "DF203": "Dependency cycle",
         "DF304": "Unknown parameter",

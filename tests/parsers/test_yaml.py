@@ -254,6 +254,77 @@ def test_every_unsupported_value_in_a_file_is_reported(tmp_path: Path) -> None:
     ]
 
 
+def test_a_repeated_key_is_one_problem_that_shows_both_definitions(tmp_path: Path) -> None:
+    content = (
+        "version: 1\n"
+        "tasks:\n"
+        "  extract:\n"
+        "    uses: empty.run@1\n"
+        "  load:\n"
+        "    uses: empty.run@1\n"
+        '  "extract":\n'
+        "    uses: shell.run@1\n"
+    )
+    parsed, diagnostics = parse(tmp_path, content)
+    assert parsed is None
+    (diagnostic,) = diagnostics
+    assert (diagnostic.code, diagnostic.message) == ("DF004", 'Key "extract" is repeated.')
+    assert diagnostic.path == ("tasks", "extract")
+    assert (diagnostic.location.line, diagnostic.location.column) == (7, 3)
+    (first,) = diagnostic.related
+    assert (first.location.line, first.location.column) == (3, 3)
+    assert first.label == "first definition"
+
+
+def test_a_key_defined_three_times_is_still_one_problem(tmp_path: Path) -> None:
+    _, (diagnostic,) = parse(tmp_path, "a: 1\na: 1\na: 1\n")
+    assert diagnostic.location.line == 2
+    assert [(place.location.line, place.label) for place in diagnostic.related] == [
+        (1, "first definition"),
+        (3, "another definition"),
+    ]
+
+
+def test_every_repeated_key_is_reported_with_other_problems(tmp_path: Path) -> None:
+    content = "a: {x: 1, x: 2}\nb: [{y: 1, y: 2}]\nc: !tag 1\nb: 3\n"
+    assert problems(tmp_path, content) == [
+        ("DF004", 1, 11, 'Key "x" is repeated.'),
+        ("DF004", 2, 12, 'Key "y" is repeated.'),
+        ("DF003", 3, 4, 'Tag "!tag" is not supported.'),
+        ("DF004", 4, 1, 'Key "b" is repeated.'),
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "a: {name: 1}\nb: {name: 2}\n",
+        "a: &a {name: 1}\nb: {<<: *a, name: 2}\n",
+        "a: &a {name: 1}\nb: &b {name: 2}\nc: {<<: [*a, *b]}\n",
+        'a: &a {name: 1}\nb: {<<: *a, "<<": 2}\n',
+        "name: 1\nName: 2\n",
+    ],
+)
+def test_these_keys_are_not_repeated(tmp_path: Path, content: str) -> None:
+    parse_valid(tmp_path, content)
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        # Two merges need one "<<" with a list.
+        ("a: &a {x: 1}\nb:\n  <<: *a\n  <<: *a\n", (4, 3, 'Key "<<" is repeated.')),
+        ("a: {<<: {x: 1, x: 2}}\n", (1, 16, 'Key "x" is repeated.')),
+        # The mapping is used three times but written once.
+        ("a: &a {x: 1, x: 2}\nb: *a\nc: {<<: *a}\n", (1, 14, 'Key "x" is repeated.')),
+    ],
+)
+def test_a_repeated_key_in_or_behind_a_merge_is_reported_once(
+    tmp_path: Path, content: str, expected: tuple[int, int, str]
+) -> None:
+    assert problems(tmp_path, content) == [("DF004", *expected)]
+
+
 def test_a_problem_has_the_path_of_its_field(tmp_path: Path) -> None:
     _, diagnostics = parse(tmp_path, "tasks:\n  load:\n    needs: [a, !x b]\n    1: c\n")
     assert [diagnostic.path for diagnostic in diagnostics] == [

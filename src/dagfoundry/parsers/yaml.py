@@ -19,12 +19,13 @@ from dagfoundry.core.diagnostics import (
 )
 
 _STANDARD_TAG = "tag:yaml.org,2002:"
+_STRING_TAG = f"{_STANDARD_TAG}str"
 _MAPPING_TAG = f"{_STANDARD_TAG}map"
 _SEQUENCE_TAG = f"{_STANDARD_TAG}seq"
 _MERGE_TAG = f"{_STANDARD_TAG}merge"
 # What to call each supported type of plain value in a message.
 _SCALAR_TAGS = {
-    f"{_STANDARD_TAG}str": "string",
+    _STRING_TAG: "string",
     f"{_STANDARD_TAG}int": "integer",
     f"{_STANDARD_TAG}float": "number",
     f"{_STANDARD_TAG}bool": "boolean",
@@ -151,7 +152,7 @@ class _Builder:
     ) -> dict[str, object]:
         result: dict[str, object] = {}
         for key, value in self._fields(node, path, parents):
-            if not (isinstance(key, ScalarNode) and key.tag == f"{_STANDARD_TAG}str"):
+            if not (isinstance(key, ScalarNode) and key.tag == _STRING_TAG):
                 self._report_key(key, path)
             # A mapping's own fields come first, so they win over the ones it merges in.
             elif key.value not in result:
@@ -168,6 +169,7 @@ class _Builder:
         self, node: MappingNode, path: LogicalPath, parents: tuple[Node, ...]
     ) -> Iterator[tuple[Node, Node]]:
         """Yield the fields of a mapping, then those of each mapping it merges in with `<<`."""
+        self._report_repeated_keys(node, path)
         sources: list[Node] = []
         for key, value in node.value:
             if key.tag != _MERGE_TAG:
@@ -199,6 +201,30 @@ class _Builder:
             return None
         return value
 
+    def _report_repeated_keys(self, node: MappingNode, path: LogicalPath) -> None:
+        """Report each key that one mapping defines more than once."""
+        # The tag keeps a merge apart from a field that is really called "<<".
+        definitions: dict[tuple[str, str], list[Node]] = {}
+        for key, _ in node.value:
+            if isinstance(key, ScalarNode) and key.tag in (_STRING_TAG, _MERGE_TAG):
+                definitions.setdefault((key.tag, key.value), []).append(key)
+        for (_, name), (first, *repeats) in definitions.items():
+            if repeats:
+                self._report(
+                    "DF004",
+                    repeats[0],
+                    (*path, name),
+                    f'Key "{name}" is repeated.',
+                    "Keep only one definition.",
+                    related=(
+                        RelatedLocation(_location(self._file, first), "first definition"),
+                        *(
+                            RelatedLocation(_location(self._file, key), "another definition")
+                            for key in repeats[1:]
+                        ),
+                    ),
+                )
+
     def _report_key(self, key: Node, path: LogicalPath) -> None:
         if isinstance(key, ScalarNode):
             message = f'Key "{key.value}" is not a string.'
@@ -211,7 +237,13 @@ class _Builder:
         self._report("DF003", node, path, message)
 
     def _report(
-        self, code: str, node: Node, path: LogicalPath, message: str, suggestion: str | None = None
+        self,
+        code: str,
+        node: Node,
+        path: LogicalPath,
+        message: str,
+        suggestion: str | None = None,
+        related: tuple[RelatedLocation, ...] = (),
     ) -> None:
         location = _location(self._file, node)
         # An alias reaches the same text again under another path.
@@ -219,7 +251,12 @@ class _Builder:
             self.reported.add((location, message))
             self._collector.add(
                 Diagnostic(
-                    code=code, location=location, path=path, message=message, suggestion=suggestion
+                    code=code,
+                    location=location,
+                    path=path,
+                    message=message,
+                    suggestion=suggestion,
+                    related=related,
                 )
             )
 
