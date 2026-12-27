@@ -1,0 +1,104 @@
+# Pipeline schema, version 1
+
+[Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Authoring](authoring.md)
+
+**Specification for v0.1.** This page lists every field a pipeline file can contain. Validation is not implemented yet. Before the 1.0 release the schema can change between minor releases, as described in [Schema stability before 1.0](plan.md#schema-stability-before-10).
+
+## A complete file
+
+One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which uses every field on this page.
+
+```yaml
+version: 1
+
+pipeline:
+  name: customer_pipeline
+  owner: data-engineering
+  schedule: "0 2 * * *"
+  start_date: "2026-01-01"
+  timezone: UTC
+  catchup: false
+  tags: [customers, ingestion]
+
+tasks:
+  extract:
+    uses: sql.execute@1
+    with:
+      connection: postgres_default
+      query: sql/extract.sql
+
+  transform:
+    uses: shell.run@1
+    with:
+      command: python transform.py
+    needs: [extract]
+```
+
+## Top level
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `version` | integer | Yes | | `1` | Selects the schema. Only `1` exists |
+| `pipeline` | mapping | Yes | | See [Pipeline](#pipeline) | Settings for the whole DAG |
+| `tasks` | mapping of task ID to task | Yes | | See [Tasks](#tasks) | The tasks in the DAG. At least one is required |
+
+## Pipeline
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `name` | string | Yes | | `customer_pipeline` | The Airflow DAG ID. It must be unique across all the files checked together |
+| `schedule` | string or null | Yes | | `"0 2 * * *"` | When the DAG runs. See [Schedule](#schedule) |
+| `start_date` | date | Yes | | `"2026-01-01"` | The first day the DAG can run, written as `YYYY-MM-DD`. It means midnight in `timezone` |
+| `timezone` | string | No | `UTC` | `Europe/Paris` | An IANA time zone name. It applies to `schedule` and `start_date` |
+| `catchup` | boolean | No | `false` | `true` | Whether Airflow creates the runs missed since `start_date` |
+| `owner` | string | No | None | `data-engineering` | The team or person responsible for the DAG |
+| `tags` | list of strings | No | `[]` | `[customers, ingestion]` | Labels for finding the DAG in Airflow. Each can have up to 100 characters. Their order has no meaning |
+
+`name` can contain ASCII letters, digits, underscores, hyphens and dots, up to 250 characters.
+
+The defaults for `timezone` and `catchup` are fixed here. Airflow can change its own defaults per installation, which would let the same file behave differently in two environments.
+
+### Schedule
+
+| Value | Example | Meaning |
+| --- | --- | --- |
+| Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week |
+| Preset | `"@daily"` | One of `@once`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
+| Null | `null` | Never runs on its own. Someone or something has to trigger it |
+
+`schedule` is required so that a pipeline never stops running because a line was left out. Write `schedule: null` for a pipeline that is only triggered manually.
+
+Airflow's `@continuous` preset is not supported. It also needs a limit of one active run, and this version has no field for that.
+
+## Tasks
+
+Each key under `tasks` is a task ID. It can contain ASCII letters, digits, underscores and hyphens, up to 250 characters. Dots are not allowed, because a later version needs them to separate a task group from its tasks.
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `uses` | string | Yes | | `shell.run@1` | The operation to run, written as `<operation>@<major version>` |
+| `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
+| `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish successfully first. Their order has no meaning |
+
+The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
+
+A task cannot need itself, and tasks cannot need each other in a loop.
+
+## Rules for every field
+
+- An unknown field is an error. The message suggests the closest valid name.
+- A repeated key in the same mapping is an error, even when both values are equal.
+- Values are not converted. `catchup: "false"` is an error because the value is a string, and `version: "1"` is an error for the same reason.
+- `start_date` can be written with or without quotes. Both forms mean the same day.
+- Only `schedule` accepts null. Leave out any other optional field to get its default.
+
+## Not in this version
+
+These appear in the design documents and examples. Version 1 files reject them until the milestone that adds them.
+
+| Feature | Milestone |
+| --- | --- |
+| Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
+| Task groups, sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
+| Passing an output to another task with `{from: extract, output: records}` | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments), although the v0.3 [template example](../examples/templates/database_ingestion.yaml) already uses it |
+| `retries` and timeouts on a task | Not assigned to a milestone yet |
