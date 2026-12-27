@@ -2,8 +2,8 @@ version = 1
 revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
-    "python_full_version == '3.13.*'",
     "python_full_version >= '3.15'",
+    "python_full_version == '3.13.*'",
     "python_full_version < '3.13' or python_full_version == '3.14.*'",
 ]
 
@@ -196,7 +196,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-common-sql"
-version = "3.2.1"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "apache-airflow" },
@@ -205,9 +205,9 @@ dependencies = [
     { name = "more-itertools" },
     { name = "sqlparse" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/17/3a/70190c18427d3e48d34155257b4857ed68df90a1c7f469ca84e9d99798ef/apache_airflow_providers_common_sql-3.2.1.tar.gz", hash = "sha256:aa41765d6c9570588bae7acd3a16896609ae35fe81803615d037da8f06337f91", size = 171378, upload-time = "2026-12-23T23:33:34.842Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/06/66/15aa0fd5f457d09aada343da95d39360b911caf00373b4b402773ae80268/apache_airflow_providers_common_sql-3.2.0.tar.gz", hash = "sha256:97470aa0c54efa8c97af5a7bb81c0290b65c7782e8a2aad96c3c95028291a9d6", size = 170964, upload-time = "2026-12-08T20:00:30.535Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/59/02d5af53038e77fd39f5f711a562fd19b0b6497ab90cc1ee4fe5dfaa602b/apache_airflow_providers_common_sql-3.2.1-py3-none-any.whl", hash = "sha256:e0b3b9f9ef5a839673ea7c8f93356f957841ddb2ce61a92a98c7aed55fa31795", size = 106036, upload-time = "2026-12-23T23:32:47.774Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/71/3412ad8e4a7f5fb52173c6fdc7209a26f1fa29ea82a2b78ac2f7b29f1546/apache_airflow_providers_common_sql-3.2.0-py3-none-any.whl", hash = "sha256:dca29059d03ee498e3cf383f7a666ea5fcaaf614bef45341166b6090676958dc", size = 105892, upload-time = "2026-12-08T19:59:49.47Z" },
 ]
 
 [[package]]
@@ -226,16 +226,15 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-standard"
-version = "1.23.0"
+version = "1.22.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "apache-airflow" },
     { name = "apache-airflow-providers-common-compat" },
-    { name = "deprecated" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cd/b1/ebde3ee1bab2da87e208a9c3c1320daf057bf9ce7b8f649bf96617c6c66c/apache_airflow_providers_standard-1.23.0.tar.gz", hash = "sha256:2eac2244ae29f804f9b06928a3c4340aa8029bd338122f9c65b8a50d7362741d", size = 273995, upload-time = "2026-12-23T23:34:00.012Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/af/0bc515412ccc966e72a6df32d8dc41f5628b5b2a0ef0c62912cba1421d38/apache_airflow_providers_standard-1.22.1.tar.gz", hash = "sha256:bdae65101ccd0297ccca3eb44106049d14f593f8b41f298948bcce7fd820e4a3", size = 261892, upload-time = "2026-12-08T20:00:49.571Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/c4/663c75599e908fced9a9cc87b6644d12455929c7d4ca7d2185e6e6d78fe8/apache_airflow_providers_standard-1.23.0-py3-none-any.whl", hash = "sha256:5c4ae9917443baa9fa249f43485c0c09dff8755357ed0a2217e8b8828aedf434", size = 183278, upload-time = "2026-12-23T23:33:18.877Z" },
+    { url = "https://files.pythonhosted.org/packages/21/a3/851b65e6dae9850ab651baf40c0b2f8d43d64ed3d2e6feed4630c3582bcc/apache_airflow_providers_standard-1.22.1-py3-none-any.whl", hash = "sha256:7da98fa7ecaa4184fe35fc952aae480b67b03eee2ebc3cbd5824ed2e87acdde0", size = 177964, upload-time = "2026-12-08T20:00:13.195Z" },
 ]
 
 [[package]]
@@ -826,6 +825,8 @@ dependencies = [
 [package.dev-dependencies]
 airflow = [
     { name = "apache-airflow", marker = "python_full_version == '3.13.*'" },
+    { name = "apache-airflow-providers-common-sql", marker = "python_full_version == '3.13.*'" },
+    { name = "apache-airflow-providers-standard", marker = "python_full_version == '3.13.*'" },
 ]
 dev = [
     { name = "hypothesis" },
@@ -846,7 +847,11 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-airflow = [{ name = "apache-airflow", marker = "python_full_version == '3.13.*'", specifier = "==3.4.1" }]
+airflow = [
+    { name = "apache-airflow", marker = "python_full_version == '3.13.*'", specifier = "==3.4.1" },
+    { name = "apache-airflow-providers-common-sql", marker = "python_full_version == '3.13.*'", specifier = "==3.2.0" },
+    { name = "apache-airflow-providers-standard", marker = "python_full_version == '3.13.*'", specifier = "==1.22.1" },
+]
 dev = [
     { name = "hypothesis", specifier = ">=6.179" },
     { name = "mypy", specifier = ">=2.5" },
