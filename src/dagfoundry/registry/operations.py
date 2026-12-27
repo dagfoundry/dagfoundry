@@ -195,7 +195,7 @@ def _json_problems(
             yield from _json_problems(item, (*path, index), parents)
     elif isinstance(value, float):
         if not math.isfinite(value):
-            yield _wrong_type(path, "JSON value", f"number {value}")
+            yield _wrong_type(path, "JSON value", "number that is not finite")
     elif value is not None and not isinstance(value, str | int):
         yield _wrong_type(path, "JSON value", type_name(value))
 

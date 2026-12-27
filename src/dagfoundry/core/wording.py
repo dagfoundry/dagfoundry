@@ -33,6 +33,12 @@ def with_article(noun: str) -> str:
     return f"an {noun}" if noun[0] in "aeiou" else f"a {noun}"
 
 
+def one_of(names: Iterable[str]) -> str:
+    """List some alternatives, as in "a, b or c"."""
+    *others, last = names
+    return f"{', '.join(others)} or {last}" if others else last
+
+
 def closest(name: str, options: Iterable[str]) -> str | None:
     """Return the option that a misspelled name most likely meant, if any is close."""
     return next(iter(difflib.get_close_matches(name, list(options), n=1)), None)

@@ -222,13 +222,13 @@ def test_arguments_accept_every_json_value() -> None:
     [
         ("2026-01-01", (), "JSON value", "date"),
         ("2026-01-01 02:00:00", (), "JSON value", "date and time"),
-        (".nan", (), "JSON value", "number nan"),
-        ("-.inf", (), "JSON value", "number -inf"),
-        ("1e400", (), "JSON value", "number inf"),
+        (".nan", (), "JSON value", "number that is not finite"),
+        ("-.inf", (), "JSON value", "number that is not finite"),
+        ("1e400", (), "JSON value", "number that is not finite"),
         ("!!binary aGk=", (), "JSON value", "bytes"),
         ("!!set {a, b}", (), "JSON value", "CommentedSet"),
         ("!custom text", (), "JSON value", "TaggedScalar"),
-        ("[a, {b: [0, .nan]}]", (1, "b", 1), "JSON value", "number nan"),
+        ("[a, {b: [0, .nan]}]", (1, "b", 1), "JSON value", "number that is not finite"),
         ("{1: a}", (), "string key", "integer key 1"),
         ("{true: a}", (), "string key", "boolean key True"),
         ("[{2026-01-01: a}]", (0,), "string key", "date key 2026-01-01"),
@@ -270,10 +270,10 @@ def test_every_loop_is_reported() -> None:
 def test_every_bad_argument_is_reported() -> None:
     text = "{callable: clean_orders, arguments: {a: .inf, 2: b, c: [2026-01-01, ok, .nan]}}"
     assert check(PYTHON_CALLABLE, text) == (
-        wrong_type(("arguments", "a"), "JSON value", "number inf"),
+        wrong_type(("arguments", "a"), "JSON value", "number that is not finite"),
         wrong_type(("arguments",), "string key", "integer key 2"),
         wrong_type(("arguments", "c", 0), "JSON value", "date"),
-        wrong_type(("arguments", "c", 2), "JSON value", "number nan"),
+        wrong_type(("arguments", "c", 2), "JSON value", "number that is not finite"),
     )
 
 

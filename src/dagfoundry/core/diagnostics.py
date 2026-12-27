@@ -25,8 +25,14 @@ CODES: Mapping[str, str] = MappingProxyType(
         "DF008": "Invalid value",
         "DF009": "Unsupported schema version",
         "DF101": "Unknown reference",
+        "DF102": "Duplicate DAG ID",
         "DF203": "Dependency cycle",
+        "DF301": "Unknown operation",
+        "DF302": "Missing parameter",
+        "DF303": "Invalid parameter value",
         "DF304": "Unknown parameter",
+        "DF305": "Unregistered callable",
+        "DF306": "Unsupported output reference",
     }
 )
 

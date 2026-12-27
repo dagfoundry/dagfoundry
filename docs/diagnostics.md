@@ -13,7 +13,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | Range | Kind of problem |
 | --- | --- |
 | DF0xx | Reading files and the shape of the input |
-| DF1xx | References to something that does not exist |
+| DF1xx | Names and references |
 | DF2xx | The task graph |
 | DF3xx | Operations and their parameters |
 
@@ -29,8 +29,14 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF008 | Invalid value | `catchup: "false"`, or `timezone: Paris` | Use a value that the [schema](schema.md) allows |
 | DF009 | Unsupported schema version | `version: 2` | Use `version: 1`, or a DagFoundry release that knows the version |
 | DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
+| DF102 | Duplicate DAG ID | Two files with `name: customer_pipeline` | Rename one of the pipelines |
 | DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract` | Remove one of the listed dependencies |
+| DF301 | Unknown operation | `uses: shell.rum@1`, or `uses: shell.run` without a version | Use an operation from the [list](operations.md), with its version |
+| DF302 | Missing parameter | `shell.run@1` without a `command` | Add the parameter under `with` |
+| DF303 | Invalid parameter value | `command: 42` | Use a value of the type that the [operation](operations.md#parameters) expects |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
+| DF305 | Unregistered callable | `callable: clean_ordrs` when the project registered `clean_orders` | Correct the name, or [register](operations.md#register-a-python-callable) the callable |
+| DF306 | Unsupported output reference | `{from: extract, output: records}` | Have the first task write to a shared table or file, and read it in the second |
 
 To add a code, add it to `CODES` in `src/dagfoundry/core/diagnostics.py` and to the table above. A diagnostic with an unregistered code cannot be created. The tests fail if the source uses an unregistered code, or if this page and `CODES` disagree.
 

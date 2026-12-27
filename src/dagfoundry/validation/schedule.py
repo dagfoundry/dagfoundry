@@ -2,7 +2,7 @@
 
 import re
 
-from dagfoundry.core.wording import closest, did_you_mean
+from dagfoundry.core.wording import closest, did_you_mean, one_of
 
 PRESETS = ("@once", "@hourly", "@daily", "@weekly", "@monthly", "@quarterly", "@yearly")
 
@@ -26,7 +26,7 @@ def schedule_problem(schedule: str) -> tuple[str, str | None] | None:
         return None
     if schedule.startswith("@"):
         suggestion = did_you_mean(closest(schedule, PRESETS))
-        return f'Unknown schedule preset "{schedule}".', suggestion or f"Use {_listed(PRESETS)}."
+        return f'Unknown schedule preset "{schedule}".', suggestion or f"Use {one_of(PRESETS)}."
     fields = schedule.split()
     if len(fields) != len(_CRON_FIELDS):
         return (
@@ -49,7 +49,3 @@ def _is_valid_part(part: str, lowest: int, highest: int) -> bool:
     first, last, step = numeric.groups()
     in_range = all(lowest <= int(number) <= highest for number in (first, last) if number)
     return in_range and (step is None or int(step) > 0)
-
-
-def _listed(names: tuple[str, ...]) -> str:
-    return f"{', '.join(names[:-1])} or {names[-1]}"
