@@ -47,7 +47,11 @@ To run the pipelines, [load them in Airflow](docs/authoring.md#load-the-dags-in-
 | Why use it alongside or instead of dag-factory? | [Source comparison and migration strategy](docs/comparison.md) |
 | How would a reviewer spot an inherited change? | [Interactive change-impact demo](docs/change-impact.html) — open the file in a browser |
 | How would the compiler work? | [Architecture and proposed package structure](docs/architecture.md) |
+| How can teams share Airflow operators, timetables and other extensions? | [dagfoundry-plugins design and rollout](../dagfoundry-plugins/docs/dagfoundry-plugins.md) |
+| How would ETL tasks run in Docker? | [dagfoundry-container framework and implementation plan](../dagfoundry-container/docs/dagfoundry-container.md) |
 | How do I use it, and what comes later? | [Authoring guide, CLI and Python API](docs/authoring.md) |
+
+The two companion plan links work locally when `dagfoundry`, `dagfoundry-plugins` and `dagfoundry-container` share a parent folder.
 
 ## The first use case
 

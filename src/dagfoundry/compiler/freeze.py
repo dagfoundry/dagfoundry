@@ -1,37 +1,80 @@
 """Turn a checked file into the immutable model and its source map."""
 
+from collections.abc import Collection
+
 from dagfoundry.core.diagnostics import SourceLocation
-from dagfoundry.core.models import FieldKey, PipelineSpec, SourceMap, TaskSpec, freeze_mapping
+from dagfoundry.core.models import (
+    FieldKey,
+    OutputRef,
+    PipelineSpec,
+    ScheduleSpec,
+    SourceMap,
+    TaskSpec,
+    freeze_mapping,
+)
 from dagfoundry.parsers.yaml import ParsedFile
-from dagfoundry.validation.schema import PipelineFile, TaskSettings
+from dagfoundry.registry.operations import Operation, find_operation
+from dagfoundry.validation.schema import PipelineFile, ScheduleSettings, TaskSettings
 
 
-def build_model(content: PipelineFile) -> PipelineSpec:
+def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> PipelineSpec:
     """Build the model of a file that has passed every check."""
     settings = content.pipeline
+    schedule: str | ScheduleSpec | None
+    if isinstance(settings.schedule, ScheduleSettings):
+        schedule = ScheduleSpec(
+            uses=settings.schedule.uses,
+            parameters=freeze_mapping(settings.schedule.parameters),
+        )
+    else:
+        schedule = settings.schedule
     return PipelineSpec(
         dag_id=settings.name,
-        schedule=settings.schedule,
+        schedule=schedule,
         start_date=settings.start_date,
         timezone=settings.timezone,
         catchup=settings.catchup,
         owner=settings.owner,
         tags=tuple(sorted(set(settings.tags))),
         tasks=tuple(
-            _build_task(task_id, content.tasks[task_id]) for task_id in sorted(content.tasks)
+            _build_task(task_id, content.tasks[task_id], catalog)
+            for task_id in sorted(content.tasks)
         ),
     )
 
 
-def _build_task(task_id: str, task: TaskSettings) -> TaskSpec:
-    operation, _, version = task.uses.partition("@")
+def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]) -> TaskSpec:
+    operation_id, _, version = task.uses.partition("@")
+    resolved_op = find_operation(task.uses, catalog) if catalog else None
+    parameters: dict[str, object] = dict(task.parameters)
+    implied_deps: set[str] = set()
+
+    if isinstance(resolved_op, Operation) and resolved_op.input_ports:
+        for port in resolved_op.input_ports:
+            if port.name not in parameters:
+                continue
+            raw = parameters[port.name]
+            if port.is_list and isinstance(raw, list):
+                refs: list[OutputRef] = []
+                for item in raw:
+                    if isinstance(item, dict) and item.keys() == {"from", "output"}:
+                        ref = OutputRef(str(item["from"]), str(item["output"]))
+                        refs.append(ref)
+                        implied_deps.add(ref.producer)
+                parameters[port.name] = refs
+            elif isinstance(raw, dict) and raw.keys() == {"from", "output"}:
+                ref = OutputRef(str(raw["from"]), str(raw["output"]))
+                parameters[port.name] = ref
+                implied_deps.add(ref.producer)
+
     return TaskSpec(
         task_id=task_id,
-        operation=operation,
+        operation=operation_id,
         operation_version=int(version),
-        parameters=freeze_mapping(task.parameters),
-        dependencies=tuple(sorted(set(task.needs))),
+        parameters=freeze_mapping(parameters),
+        dependencies=tuple(sorted(set(task.needs) | implied_deps)),
         retries=task.retries,
+        bindings=freeze_mapping(task.bindings),
     )
 
 

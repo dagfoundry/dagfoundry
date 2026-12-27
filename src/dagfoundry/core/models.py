@@ -13,6 +13,14 @@ from dagfoundry.core.diagnostics import LogicalPath, SourceLocation
 
 
 @dataclass(frozen=True)
+class OutputRef:
+    """A typed reference to a named output port of an upstream task."""
+
+    producer: str
+    output: str
+
+
+@dataclass(frozen=True)
 class ObjectValue:
     """An immutable mapping. The fields are sorted by name, and each name is used once."""
 
@@ -20,7 +28,7 @@ class ObjectValue:
 
 
 # A tuple is a list from the file, so an empty list and an empty mapping stay different.
-Value: TypeAlias = str | int | float | bool | None | ObjectValue | tuple["Value", ...]
+Value: TypeAlias = str | int | float | bool | None | OutputRef | ObjectValue | tuple["Value", ...]
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,15 @@ class TaskSpec:
     parameters: ObjectValue
     dependencies: tuple[str, ...]
     retries: int | None
+    bindings: ObjectValue = ObjectValue(())
+
+
+@dataclass(frozen=True)
+class ScheduleSpec:
+    """A structured schedule backed by a registered timetable."""
+
+    uses: str
+    parameters: ObjectValue = ObjectValue(())
 
 
 @dataclass(frozen=True)
@@ -44,7 +61,7 @@ class PipelineSpec:
     """
 
     dag_id: str
-    schedule: str | None
+    schedule: str | ScheduleSpec | None
     start_date: date
     timezone: str
     catchup: bool
@@ -72,6 +89,8 @@ def freeze_mapping(mapping: Mapping[str, object]) -> ObjectValue:
 
 def freeze_value(value: object) -> Value:
     """Make an immutable copy of a value that a JSON file could hold."""
+    if isinstance(value, OutputRef):
+        return value
     if isinstance(value, dict):
         return freeze_mapping(value)
     if isinstance(value, list):
@@ -83,6 +102,8 @@ def freeze_value(value: object) -> Value:
 
 def thaw_value(value: Value) -> object:
     """Return new dictionaries and lists with the content of an immutable value."""
+    if isinstance(value, OutputRef):
+        return value
     if isinstance(value, ObjectValue):
         return {name: thaw_value(item) for name, item in value.fields}
     if isinstance(value, tuple):

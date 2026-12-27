@@ -1,10 +1,22 @@
 """Check a schedule without Airflow or a cron library."""
 
 import re
+from collections.abc import Mapping
+from datetime import date
+from typing import Any
 
 from dagfoundry.core.wording import closest, did_you_mean, one_of
 
 PRESETS = ("@once", "@hourly", "@daily", "@weekly", "@monthly", "@quarterly", "@yearly")
+
+TIMETABLE_PARAMETERS: Mapping[str, frozenset[str]] = {
+    "exchange.nyse@1": frozenset(
+        {"delay_minutes", "extra_holidays", "extra_working_days", "include_special_closures"}
+    ),
+    "exchange.nse@1": frozenset({"delay_minutes", "extra_holidays", "extra_working_days"}),
+}
+
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
 # The name and the allowed numbers of each cron field. Sunday is both 0 and 7.
 _CRON_FIELDS = (
@@ -49,3 +61,61 @@ def _is_valid_part(part: str, lowest: int, highest: int) -> bool:
     first, last, step = numeric.groups()
     in_range = all(lowest <= int(number) <= highest for number in (first, last) if number)
     return in_range and (step is None or int(step) > 0)
+
+
+def timetable_schedule_problem(
+    value: Mapping[Any, object],
+) -> tuple[str, str | None] | None:
+    """Validate a structured timetable schedule mapping `{uses: ..., with: ...}`."""
+    for key in value:
+        if key not in ("uses", "with"):
+            suggestion = did_you_mean(closest(str(key), ("uses", "with")))
+            return f'Unknown schedule field "{key}".', suggestion or 'Use "uses" and "with".'
+
+    uses = value.get("uses")
+    if uses is None:
+        return 'Missing field "uses" in schedule.', 'Add "uses", such as "exchange.nyse@1".'
+    if not isinstance(uses, str):
+        return 'Schedule "uses" must be a string.', 'Write e.g. "exchange.nyse@1".'
+    if uses not in TIMETABLE_PARAMETERS:
+        known = tuple(sorted(TIMETABLE_PARAMETERS))
+        suggestion = did_you_mean(closest(uses, known)) or f"Use {one_of(known)}."
+        return f'Unknown schedule timetable "{uses}".', suggestion
+
+    params = value.get("with", {})
+    if not isinstance(params, Mapping):
+        return 'Schedule "with" must be a mapping.', None
+    allowed = TIMETABLE_PARAMETERS[uses]
+    for name, item in params.items():
+        if not isinstance(name, str) or name not in allowed:
+            suggestion = (
+                did_you_mean(closest(str(name), allowed)) or f"Use {one_of(sorted(allowed))}."
+            )
+            return f'Unknown schedule parameter "{name}".', suggestion
+        if name == "delay_minutes":
+            if type(item) is not int or item < 0:
+                return 'Schedule parameter "delay_minutes" must be a non-negative integer.', None
+        elif name in ("extra_holidays", "extra_working_days"):
+            if not isinstance(item, list):
+                return f'Schedule parameter "{name}" must be a list of ISO dates.', None
+            for entry in item:
+                if not _is_iso_date(entry):
+                    return (
+                        f'Invalid date "{entry}" in schedule parameter "{name}".',
+                        'Write dates like "2026-07-06".',
+                    )
+        elif name == "include_special_closures" and not isinstance(item, bool):
+            return 'Schedule parameter "include_special_closures" must be a boolean.', None
+    return None
+
+
+def _is_iso_date(value: object) -> bool:
+    if isinstance(value, date):
+        return True
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True

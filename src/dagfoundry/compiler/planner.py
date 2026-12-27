@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import fields
 from datetime import date
 
-from dagfoundry.core.models import ObjectValue, PipelineSpec, TaskSpec
+from dagfoundry.core.models import ObjectValue, OutputRef, PipelineSpec, ScheduleSpec, TaskSpec
 
 # Raise this when the layout of the JSON changes, so that a comparison can refuse an older plan.
 PLAN_VERSION = 1
@@ -22,9 +22,19 @@ def render_plan(pipelines: Iterable[PipelineSpec]) -> str:
 
 
 def _to_json(value: object) -> object:
+    if isinstance(value, OutputRef):
+        return {"$output_ref": {"from": value.producer, "output": value.output}}
+    if isinstance(value, ScheduleSpec):
+        return {"uses": value.uses, "with": dict(value.parameters.fields)}
     if isinstance(value, ObjectValue):
         return dict(value.fields)
-    if isinstance(value, PipelineSpec | TaskSpec):
+    if isinstance(value, TaskSpec):
+        return {
+            field.name: getattr(value, field.name)
+            for field in fields(value)
+            if field.name != "bindings" or value.bindings.fields
+        }
+    if isinstance(value, PipelineSpec):
         return {field.name: getattr(value, field.name) for field in fields(value)}
     if isinstance(value, date):
         return value.isoformat()

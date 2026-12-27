@@ -1,18 +1,19 @@
 """Turn files into models: the one entry point for everything that needs a pipeline."""
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from dagfoundry.compiler.discovery import discover_files
 from dagfoundry.compiler.freeze import build_model, build_source_map
-from dagfoundry.compiler.project import PROJECT_FILE, ProjectFinder
+from dagfoundry.compiler.project import PROJECT_FILE, Project, ProjectFinder
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, Severity
 from dagfoundry.core.models import PipelineSpec, SourceMap
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
-from dagfoundry.registry.operations import CallableRegistry
+from dagfoundry.registry.operations import CallableRegistry, Operation
 from dagfoundry.validation.dependencies import check_dependencies
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
 from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operations
@@ -26,6 +27,8 @@ class CompiledPipeline:
     model: PipelineSpec
     source_map: SourceMap
     callables: CallableRegistry
+    operations: tuple[Operation, ...] = ()
+    container_runtime: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -47,19 +50,20 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
     """
     collector = DiagnosticCollector()
     projects = ProjectFinder(collector)
-    checked: list[tuple[Path, CheckedFile, CallableRegistry | None]] = []
+    checked: list[tuple[Path, CheckedFile, Project, tuple[Operation, ...]]] = []
     for file in discover_files(inputs, collector):
-        callables = projects.project_of(file).callables
+        project = projects.project_of(file)
         # A pattern such as *.yaml can name the project file too. It has just been checked.
         if file.name == PROJECT_FILE and os.path.isfile(file):
             continue
         source = parse_yaml(file, collector)
         content = None if source is None else check_pipeline_file(source, collector)
         if content is not None:
-            check_dependencies(content, collector)
-            check_operations(content, BUILTIN_OPERATIONS, callables, collector)
-            checked.append((file, content, callables))
-    check_duplicate_dag_ids([content for _, content, _ in checked], collector)
+            catalog = (*BUILTIN_OPERATIONS, *project.operations)
+            check_dependencies(content, collector, catalog)
+            check_operations(content, catalog, project.callables, collector)
+            checked.append((file, content, project, catalog))
+    check_duplicate_dag_ids([content for _, content, _, _ in checked], collector)
 
     # A duplicate DAG ID is reported once, but it is an error in each of its files.
     broken: set[str] = set()
@@ -70,14 +74,16 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
     pipelines = [
         CompiledPipeline(
             file=file,
-            model=(model := build_model(content.content)),
+            model=(model := build_model(content.content, catalog)),
             source_map=build_source_map(model.dag_id, content.source),
-            callables=callables,
+            callables=project.callables,
+            operations=project.operations,
+            container_runtime=project.container_runtime,
         )
-        for file, content, callables in checked
+        for file, content, project, catalog in checked
         if content.source.file not in broken
         and content.content is not None
-        and callables is not None
+        and project.callables is not None
     ]
     return Compilation(
         pipelines=tuple(sorted(pipelines, key=lambda pipeline: pipeline.model.dag_id)),

@@ -5,7 +5,7 @@ import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from dagfoundry.core.wording import type_name
 
@@ -31,17 +31,46 @@ class Parameter:
 
 
 @dataclass(frozen=True)
+class PortSpec:
+    """A typed input or output port declared by an operation."""
+
+    name: str
+    port_type: str
+    required: bool = True
+    is_list: bool = False
+
+
+@dataclass(frozen=True)
 class Operation:
     """The public contract of one major version of an operation."""
 
     id: str
     version: int
     parameters: tuple[Parameter, ...] = ()
+    kind: Literal["builtin", "container"] = "builtin"
+    input_ports: tuple[PortSpec, ...] = ()
+    output_ports: tuple[PortSpec, ...] = ()
+    binding_keys: tuple[str, ...] = ()
+    arguments_schema: Mapping[str, Any] | None = None
 
     @property
     def reference(self) -> str:
         """The value a task writes in `uses`."""
         return f"{self.id}@{self.version}"
+
+    def input_port(self, name: str) -> PortSpec | None:
+        """Return the declared input port with this name, or None."""
+        for port in self.input_ports:
+            if port.name == name:
+                return port
+        return None
+
+    def output_port(self, name: str) -> PortSpec | None:
+        """Return the declared output port with this name, or None."""
+        for port in self.output_ports:
+            if port.name == name:
+                return port
+        return None
 
 
 class ReferenceProblemKind(Enum):
@@ -178,7 +207,7 @@ def _value_problems(
 def _json_problems(
     value: object, path: tuple[str | int, ...], parents: tuple[int, ...] = ()
 ) -> Iterator[ParameterProblem]:
-    if isinstance(value, dict | list):
+    if isinstance(value, (dict, list)):
         # A YAML alias can put a mapping or list inside itself.
         if id(value) in parents:
             yield _wrong_type(path, "JSON value", f"{type_name(value)} that contains itself")

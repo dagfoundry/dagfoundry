@@ -14,7 +14,7 @@ from pydantic_core import ErrorDetails, PydanticCustomError
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
 from dagfoundry.core.wording import closest, did_you_mean, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
-from dagfoundry.validation.schedule import schedule_problem
+from dagfoundry.validation.schedule import schedule_problem, timetable_schedule_problem
 
 SCHEMA_VERSION = 1
 
@@ -65,10 +65,25 @@ def _not_null(expected: str) -> BeforeValidator:
     return BeforeValidator(check)
 
 
-def _check_schedule(value: str) -> str:
-    if problem := schedule_problem(value):
-        raise invalid_value(*problem)
-    return value
+def _check_schedule(value: object) -> object:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if problem := schedule_problem(value):
+            raise invalid_value(*problem)
+        return value
+    if isinstance(value, dict):
+        if problem := timetable_schedule_problem(value):
+            raise invalid_value(*problem)
+        params = dict(value.get("with", {}))
+        for list_key in ("extra_holidays", "extra_working_days"):
+            if list_key in params:
+                params[list_key] = [
+                    item.isoformat() if isinstance(item, date) else item
+                    for item in params[list_key]
+                ]
+        return ScheduleSettings(uses=value["uses"], parameters=params)
+    raise PydanticCustomError("string_type", "Expected a string")
 
 
 def _read_date(value: object) -> object:
@@ -110,11 +125,18 @@ class StrictFields(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
 
+class ScheduleSettings(StrictFields):
+    """A structured schedule referencing a registered timetable."""
+
+    uses: str
+    parameters: dict[str, Any] = {}
+
+
 class PipelineSettings(StrictFields):
     """The fields under `pipeline`."""
 
     name: Annotated[str, _identifier("DAG ID", r"[\w.-]{1,250}", '"_", "-" and "."')]
-    schedule: Annotated[str, AfterValidator(_check_schedule)] | None
+    schedule: Annotated[str | ScheduleSettings | None, BeforeValidator(_check_schedule)]
     start_date: Annotated[date, BeforeValidator(_read_date)]
     timezone: Annotated[str, AfterValidator(_check_time_zone)] = "UTC"
     catchup: bool = False
@@ -129,6 +151,7 @@ class TaskSettings(StrictFields):
     parameters: dict[str, Any] = Field(default={}, alias="with")
     needs: list[str] = []
     retries: Annotated[Annotated[int, Field(ge=0)] | None, _not_null("int")] = None
+    bindings: dict[str, str] = {}
 
 
 class PipelineFile(StrictFields):
@@ -150,6 +173,8 @@ class ProjectFile(StrictFields):
 
     version: int
     callables: dict[str, str] = {}
+    catalogs: list[str] = []
+    container_runtime: Annotated[dict[str, Any] | None, _not_null("dict")] = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +184,7 @@ class UsableTask:
     uses: str | None
     parameters: dict[str, object] | None
     needs: list[str] | None
+    bindings: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +230,7 @@ def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> C
                 uses=usable(("tasks", task_id, "uses")),
                 parameters=usable(("tasks", task_id, "with"), {}),
                 needs=usable(("tasks", task_id, "needs"), []),
+                bindings=usable(("tasks", task_id, "bindings")),
             )
             for task_id in (tasks if isinstance(tasks, dict) else {})
         },

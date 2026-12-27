@@ -6,7 +6,7 @@ from pathlib import Path
 from dagfoundry.compiler.compiler import compile_pipelines
 from dagfoundry.core.exceptions import InvalidPipelineError
 from dagfoundry.core.graph import find_cycles
-from dagfoundry.core.models import PipelineSpec, TaskSpec
+from dagfoundry.core.models import PipelineSpec, ScheduleSpec, TaskSpec
 from dagfoundry.core.wording import closest, did_you_mean
 
 __all__ = ["PipelineTest"]
@@ -50,7 +50,7 @@ class PipelineTest:
         if cycles:
             raise AssertionError(f"Dependency cycle: {' → '.join((*cycles[0], cycles[0][0]))}")
 
-    def assert_schedule(self, expected: str | None) -> None:
+    def assert_schedule(self, expected: str | ScheduleSpec | None) -> None:
         """Check the schedule. None means that the pipeline only runs when triggered."""
         if self.model.schedule != expected:
             raise AssertionError(
