@@ -106,9 +106,10 @@ def test_all_errors_are_reported_together(pipelines: Path) -> None:
 
 
 def test_json_output_is_utf_8_in_any_locale(pipelines: Path) -> None:
+    # What Python uses for a pipe on Windows. It has no arrow.
     write(pipelines, "orders", ORDERS)
     code, output = validate(
-        pipelines.parent, "pipelines", "--format", "json", PYTHONIOENCODING="ascii"
+        pipelines.parent, "pipelines", "--format", "json", PYTHONIOENCODING="cp1252"
     )
     assert code == 1
     document = json.loads(output)
