@@ -3,6 +3,7 @@
 import difflib
 from collections.abc import Iterable
 from datetime import date, datetime
+from functools import lru_cache
 
 # The first match wins: bool is a subclass of int, and datetime of date.
 _TYPE_NAMES: tuple[tuple[type, str], ...] = (
@@ -41,7 +42,20 @@ def one_of(names: Iterable[str]) -> str:
 
 def closest(name: str, options: Iterable[str]) -> str | None:
     """Return the option that a misspelled name most likely meant, if any is close."""
-    return next(iter(difflib.get_close_matches(name, list(options), n=1)), None)
+    return _closest(name, tuple(options))
+
+
+# One wrong name can appear many times in a file, and comparing it with every option is slow.
+@lru_cache
+def _closest(name: str, options: tuple[str, ...]) -> str | None:
+    for option in options:
+        if _without_style(option) == _without_style(name):
+            return option
+    return next(iter(difflib.get_close_matches(name, options, n=1)), None)
+
+
+def _without_style(name: str) -> str:
+    return name.casefold().replace("-", "_")
 
 
 def did_you_mean(option: str | None) -> str | None:
