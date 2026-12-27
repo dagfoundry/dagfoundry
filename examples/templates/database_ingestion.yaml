@@ -1,0 +1,28 @@
+# Proposed reusable template, version 1.
+template: database_ingestion
+version: 1
+
+parameters:
+  source_table:
+    type: string
+    required: true
+  target_table:
+    type: string
+    required: true
+
+tasks:
+  extract:
+    uses: database.extract@1
+    with:
+      table: "${{ parameters.source_table }}"
+
+  validate:
+    uses: quality.validate@1
+    with:
+      records: {from: extract, output: records}
+
+  load:
+    uses: warehouse.load@1
+    with:
+      records: {from: validate, output: records}
+      table: "${{ parameters.target_table }}"

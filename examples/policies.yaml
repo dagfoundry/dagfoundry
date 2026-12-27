@@ -1,0 +1,22 @@
+# Illustrative rules for a production ingestion team. These are not package defaults.
+version: 1
+policies:
+  require_owner: true
+  require_tags: true
+  retries:
+    minimum: 1
+    maximum: 5
+  execution_timeout:
+    required: true
+    maximum_minutes: 120
+  allowed_operations:
+    - sql.execute
+    - spark.submit
+    - aws.glue
+    - quality.validate
+    - database.extract
+    - warehouse.load
+  prohibit_inline_secrets: true
+  production:
+    catchup: false
+    approval_required_on_delete: true

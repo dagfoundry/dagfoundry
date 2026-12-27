@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DagFoundry · Reviewing a shared DAG change</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172f37;background:#f6f7f4;font:16px/1.55 system-ui,sans-serif}
+main{width:min(1110px,93%);margin:auto;padding-bottom:48px}
+header,.flex,nav,.key,.flow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:24px 0;border-bottom:1px solid #cedad6;justify-content:space-between}
+b.logo{font-size:21px;letter-spacing:-.7px}.logo:before{content:'◆';margin-right:10px;color:#09735e}
+small,.muted{color:#516668}small{font-size:13px}.eyebrow{font-size:12px;font-weight:700;letter-spacing:1.4px;color:#066852;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(31px,5vw,49px);line-height:1.12;letter-spacing:-1.4px;margin:10px 0}
+h2{font-size:24px;line-height:1.25;margin:7px 0}h3{font-size:17px;margin-bottom:6px}
+.intro{padding:32px 0 24px;max-width:740px}
+section{background:white;border:1px solid #d8dfd9;border-radius:16px;padding:clamp(16px,3vw,30px);margin-bottom:18px}
+nav{margin-bottom:20px;gap:6px}button{cursor:pointer;color:#254044;background:white;border:1px solid #bdccc7;padding:10px 16px;border-radius:8px;font:600 14px system-ui}
+button[aria-pressed=true]{color:white;background:#124f47;border-color:#124f47}button:focus-visible{outline:3px solid #1aa683;outline-offset:2px}
+.diff{padding:18px;border-radius:10px;background:#142e36;color:#c5dcdb;font:14px/1.68 ui-monospace,monospace;overflow-wrap:anywhere}
+#old{color:#ffb9a8}#next{color:#87edd0}
+.flex{justify-content:space-between;margin:24px 0 10px}.key{font-size:13px;gap:15px}
+.key span:before{display:inline-block;content:'';width:10px;height:10px;border-radius:3px;background:#e4eae8;margin-right:6px}
+.key .edit:before{background:#04785f}.key .child:before{background:#facb74}
+.row{display:grid;grid-template-columns:minmax(205px,1fr) 3fr;align-items:center;gap:15px;padding:16px 0;border-top:1px solid #e3eae7}
+code,.row b{font:14px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.row b{font-weight:600}
+.flow{flex-wrap:nowrap;gap:0}.node{flex:1;text-align:center;padding:10px 0;border-radius:7px;font-weight:600;background:#eef2f1;color:#48605e;font-size:14px}.node.edit{background:#04785f;color:white}.node.child{background:#ffedc9;color:#774404;border:1px dashed #bf8430}
+.link{height:2px;background:#9bafab;width:9%;position:relative}.link:after{content:'';position:absolute;right:-1px;top:-4px;border-left:7px solid #9bafab;border-top:5px solid transparent;border-bottom:5px solid transparent}
+#decision{background:#edf5f2;border-left:3px solid #088365;padding:14px 18px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 32px;margin:20px 0 5px}
+.grid p{font-size:15px}a{color:#006757}footer{font-size:14px;color:#50666a;overflow-wrap:anywhere}
+@media(max-width:690px){.row,.grid{grid-template-columns:1fr;gap:9px}.grid{gap:18px}.node{font-size:12px}.link{width:6%}button{font-size:13px;padding:9px}.flex{margin-top:18px}.diff{font-size:12px}.key{gap:8px}header{gap:4px}}
+</style>
+<main>
+<header><b class="logo">DagFoundry</b><small>Design proposal &nbsp; / &nbsp; dag-factory 1.1.0 · 2e2ca5e</small></header>
+<div class="intro"><div class="eyebrow">Source review &nbsp; · &nbsp; Interactive example</div>
+<h1>Which DAGs would this edit change?</h1>
+<p class="muted">Three DAGs inherit one workflow. Choose an edit to compare the resolved task configurations before deployment.</p></div>
+<section>
+<nav aria-label="Select an example edit"><button id="shared" aria-pressed="true">Edit the shared transform</button><button id="single" aria-pressed="false">Edit one load override</button></nav>
+<div aria-live="polite"><div class="diff"><div id="source"></div><div id="old"></div><div id="next"></div></div>
+<div class="flex"><h2 id="count"></h2><div class="key"><span class="edit">Changed</span><span class="child">Downstream</span><span>Unchanged</span></div></div>
+<div id="rows"></div>
+<p id="decision"></p></div>
+<small>Green marks an actual configuration difference. Amber marks a dependent task whose own settings stayed the same. The graph predicts neither a rerun nor a change in output data.</small>
+</section>
+<section><div class="eyebrow">Evidence</div><h2>What the isolated checks revealed</h2>
+<div class="grid">
+<div><h3>Unknown dependency</h3><p>YAML syntax passed for <code>extractt</code>. The task sorter allowed it through because group references can also appear here. Later dependency binding raised a <code>KeyError</code>. Resolve all task and group names together and suggest <code>extract</code> at the source line.</p></div>
+<div><h3>Duplicate identifiers</h3><p>The YAML loader kept the second copy of a repeated mapping key. Registering the same DAG ID twice in the same namespace also kept the second value. Reject duplicates before merging and show both locations. Keep explicit inheritance legal.</p></div>
+<div><h3>Mapped task inputs</h3><p>In the mapping fixture, removing the explicit dependency moved <code>process</code> before <code>request</code>. The helper left <code>request.output</code> as text. Use a typed output reference to declare the data edge once.</p></div>
+<div><h3>Cycles</h3><p>The sorting helper rejected a two-task cycle with a generic error. Return a concrete path such as <code>extract → load → extract</code> and link each edge to the configuration that introduced it.</p></div>
+</div></section><section><div class="eyebrow">Release recommendation</div><h2>Make the plan reviewable before building a DAG</h2>
+<div class="grid">
+<div><h3>1 · Validate offline</h3><p>Read the supported dag-factory subset with file and line locations. Preserve symbolic names for providers, runtime values and Python objects. Report all resolvable issues in one pass. Flag unsupported features explicitly.</p></div>
+<div><h3>2 · Explain and compare</h3><p>Write a deterministic plan with source locations kept separate from behavior. Show where an inherited field came from. Compare the same deployment profile and mark removed tasks and schedule changes for review.</p></div>
+<div><h3>3 · Build in a matching environment</h3><p>Verify import paths and constructor arguments against pinned Airflow and provider versions. Compare task IDs, parents, schedules and key settings with the existing DAGs. Publish only a complete, validated bundle.</p></div>
+<div><h3>4 · Prove the benefit</h3><p>Start with this three-DAG fixture, then test at 100 and 1,000 DAGs. Measure clean and incremental builds, full imports, single-DAG imports and memory. Compare on the same machine with identical provider versions.</p></div></div></section>
+<footer><b>Method and limits.</b> The graph uses two in-memory edits to <a href="https://github.com/astronomer/dag-factory/blob/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232/examples/dags/airflow3/example_dag_factory_default_config.yml">the Airflow 3 defaults example</a>. The original spelling of each command is preserved. Results use isolated normalization, merging and sorting functions from the checkout. Only file-level defaults and DAG overrides are compared here. No Airflow operators ran. The review interface and DagFoundry workflow are proposals.<br><br>Source locations &nbsp; <code>dagfactory/__main__.py:32</code> · <code>_yaml.py:47</code> · <code>dagbuilder.py:529, 562, 836, 1040</code> · <code>dagfactory.py:272</code></footer>
+</main>
+<script>
+const cases={"shared": {"old": "echo transform", "next": "echo transform_v2", "graph": {"machine_learning": {"extract": "same", "transform": "edit", "load": "child"}, "data_science": {"extract": "same", "transform": "edit", "load": "child"}, "artificial_intelligence": {"extract": "same", "transform": "edit", "load": "child"}}}, "single": {"old": "echo machine_larning", "next": "echo revised", "graph": {"machine_learning": {"extract": "same", "transform": "same", "load": "edit"}, "data_science": {"extract": "same", "transform": "same", "load": "same"}, "artificial_intelligence": {"extract": "same", "transform": "same", "load": "same"}}}};
+const el=id=>document.getElementById(id);
+function render(mode){
+ const shared=mode==='shared', sample=cases[mode];
+ for(const key of Object.keys(cases))el(key).setAttribute('aria-pressed',String(mode===key));
+ el('source').textContent='example_dag_factory_default_config.yml · '+(shared?'line 14 · default.tasks.transform':'line 26 · machine_learning.tasks.load');
+ el('old').textContent='− bash_command: "'+sample.old+'"';
+ el('next').textContent='+ bash_command: "'+sample.next+'"';
+ const rows=el('rows');rows.replaceChildren();let changed=0,affected=0;
+ for(const [name,tasks] of Object.entries(sample.graph)){
+ const row=document.createElement('div');row.className='row';
+ const title=document.createElement('b');title.textContent=name;row.append(title);
+ const flow=document.createElement('div');flow.className='flow';
+ for(const [id,state] of Object.entries(tasks)){
+ if(flow.childElementCount){const arrow=document.createElement('div');arrow.className='link';flow.append(arrow)}
+ const node=document.createElement('div');node.className='node '+state;node.textContent=id;
+ node.setAttribute('aria-label',id+' '+({edit:'changed',child:'downstream',same:'unchanged'})[state]);
+ if(state==='edit')changed++;if(state==='child')affected++;flow.append(node)}
+ row.append(flow);rows.append(row)}
+ el('count').textContent=changed+' of 3 DAGs changed';
+ el('decision').textContent=shared?'All three DAGs inherit transform. Review the three changed tasks and their '+affected+' downstream loads. Each load keeps its own command.':'Only machine_learning.load changes. The other two DAGs keep their original settings. No tasks follow this load.';
+}
+for(const id of Object.keys(cases))el(id).onclick=()=>render(id);render('shared')
+</script></html>

@@ -1,0 +1,24 @@
+# Proposed DagFoundry syntax. The SQL path and operation names are illustrative.
+version: 1
+
+pipeline:
+  name: customer_pipeline
+  owner: data-engineering
+  schedule: "0 2 * * *"
+  start_date: "2026-01-01"
+  timezone: UTC
+  catchup: false
+  tags: [customers, ingestion]
+
+tasks:
+  extract:
+    uses: sql.execute@1
+    with:
+      connection: postgres_default
+      query: sql/extract.sql
+
+  transform:
+    uses: shell.run@1
+    with:
+      command: python transform.py
+    needs: [extract]

@@ -1,0 +1,137 @@
+# Authoring and reviewing a DagFoundry pipeline
+
+[Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Comparison](comparison.md)
+
+**Proposed interface.** The YAML, CLI, Python examples and diagnostic output illustrate the intended workflow. They are not executable features of the current scaffold. SQL files, user scripts, connection IDs, operation definitions and provider bindings in these examples are illustrative.
+
+## From a file to a review
+
+The [customer pipeline](../examples/customer.yaml) describes a daily SQL operation followed by a shell command. The proposed operation catalog maps `sql.execute@1` to an approved SQL operator and `shell.run@1` to an approved shell operator. The project locks each major version to an exact operation implementation and provider version.
+
+```yaml
+version: 1
+
+pipeline:
+  name: customer_pipeline
+  owner: data-engineering
+  schedule: "0 2 * * *"
+  start_date: "2026-01-01"
+  timezone: UTC
+  catchup: false
+  tags: [customers, ingestion]
+
+tasks:
+  extract:
+    uses: sql.execute@1
+    with:
+      connection: postgres_default
+      query: sql/extract.sql
+
+  transform:
+    uses: shell.run@1
+    with:
+      command: python transform.py
+    needs: [extract]
+```
+
+The trigger is 02:00 UTC. An explicit start date avoids a moving boundary. The `needs` list orders the tasks. If the second task consumes a result from the first, the operation contract must make that transfer explicit.
+
+### Pass data and reuse templates
+
+See [database ingestion](../examples/templates/database_ingestion.yaml) and its [customer and order instances](../examples/ingestion.yaml). Each instance supplies a source and target table. The template declares the steps once.
+
+```text
+customer_ingestion   customers → extract → validate → load → dim_customers
+order_ingestion      orders    → extract → validate → load → fact_orders
+```
+
+The table names are parameters, not additional tasks. Only the three middle steps become Airflow tasks. In this example, `database.extract@1` and `quality.validate@1` must both declare a named `records` output. The binding `{from: extract, output: records}` transfers a reference and adds a dependency. A contract mismatch should point to both the producer and the consumer.
+
+Proposed precedence from lowest to highest is project defaults, template defaults, pipeline values and the selected environment profile. Resolve required template arguments before applying overrides. Merge task mappings by ID and replace lists unless a field explicitly defines a different rule. An explicit empty list clears that list. A change in operation must not inherit incompatible fields from the previous operation. Recheck the final result against policy after all overrides.
+
+### Validate before importing Airflow
+
+```console
+$ dagfoundry validate pipelines/
+DF101  customer.yaml:21  tasks.transform.needs[0]
+       Unknown task "extractt". Did you mean "extract"?
+DF203  orders.yaml:48   tasks.load.needs
+       Dependency cycle: extract → transform → load → extract
+DF304  payment.yaml:21  tasks.pay.with.retry_count
+       Unknown parameter "retry_count". Use task-level "retries".
+3 errors in 3 files. Airflow provider checks have not run.
+```
+
+This is illustrative output for invalid edits. Diagnostics should include a machine-readable code, a path and a source location. The static validator should distinguish a missing catalog entry from a target dependency it cannot verify offline.
+
+### Review the resolved configuration
+
+```console
+$ dagfoundry plan --base main
+~ machine_learning.transform          echo transform → echo transform_v2
+~ data_science.transform              echo transform → echo transform_v2
+~ artificial_intelligence.transform   echo transform → echo transform_v2
+
+Origin     example_dag_factory_default_config.yml:14
+Summary    3 modified DAGs, 3 modified tasks, 0 added or removed DAGs
+Review     3 downstream load tasks with unchanged configuration
+```
+
+The [interactive comparison](change-impact.html) shows the same edit and a narrower alternative. Compare resolved plans under the same profile and identify differences in compiler or dependency versions. A missing baseline must be reported explicitly. Never treat an unreadable baseline as an empty fleet.
+
+## CLI and Python reference
+
+| Proposed command | Expected result |
+| --- | --- |
+| `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
+| `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
+| `dagfoundry explain customer_pipeline` | Show effective settings and which layer set each field |
+| `dagfoundry plan --base main` | Compare resolved graphs, schedules, inputs and removals |
+| `dagfoundry graph customer_pipeline` | Render the task graph in Mermaid |
+| `dagfoundry test` | Run offline checks and project assertions |
+| `dagfoundry policy check` | Apply the selected team's rules |
+| `dagfoundry compile pipelines/ --output dist/` | Write the target deployment bundle |
+| `dagfoundry docs build` | Generate a searchable catalog of DAGs, owners and dependencies |
+| `dagfoundry migrate --from dag-factory` | Report conversion coverage and produce reviewable candidate files separately from the originals |
+
+A proposed Python loader for dynamic creation in an Airflow environment would expose the generated DAGs at module scope.
+
+```python
+from dagfoundry import DAGFactory
+
+factory = DAGFactory("pipelines/")
+globals().update(factory.build_all())
+```
+
+Validate all IDs against the bundle and the registration namespace before publishing. The independent offline testing API could look like this.
+
+```python
+from dagfoundry.testing import PipelineTest
+
+def test_customer_schedule():
+    pipeline = PipelineTest.load("examples/customer.yaml")
+    pipeline.assert_task_exists("extract")
+    pipeline.assert_task_exists("transform")
+    pipeline.assert_dependency("extract", "transform")
+    pipeline.assert_no_cycles()
+    pipeline.assert_schedule("0 2 * * *")
+```
+
+## Policies and deployment
+
+The [policy example](../examples/policies.yaml) illustrates one production team's rules. If applied to the customer example, it should flag the unapproved shell operation and missing timeout settings. These examples intentionally demonstrate review decisions. Require approval outside the YAML file for protected changes.
+
+A compiled deployment of three pipelines might produce the following files.
+
+```text
+dist/
+├── manifest.json
+├── customer_pipeline.py
+├── orders_pipeline.py
+├── payments_pipeline.py
+└── metadata/
+    ├── checksums.json
+    └── dependencies.json
+```
+
+The manifest should record resolved versions and runtime requirements. Export native Python without DagFoundry runtime dependencies only where the selected adapters support it. Import every generated file in the target environment, check the resulting DAGs against the plan and publish the verified bundle together.

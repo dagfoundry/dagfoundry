@@ -1,0 +1,14 @@
+# Proposed syntax for instantiating two pipelines from one template.
+version: 1
+pipelines:
+  customer_ingestion:
+    extends: database_ingestion@1
+    parameters:
+      source_table: customers
+      target_table: dim_customers
+
+  order_ingestion:
+    extends: database_ingestion@1
+    parameters:
+      source_table: orders
+      target_table: fact_orders
