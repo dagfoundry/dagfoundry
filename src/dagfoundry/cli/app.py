@@ -1,5 +1,6 @@
 """The Typer application that every command is added to."""
 
+import json
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
@@ -12,6 +13,7 @@ from dagfoundry.cli.exit_codes import ExitCode
 from dagfoundry.cli.starter import STARTER_FILES
 from dagfoundry.compiler.compiler import compile_pipelines
 from dagfoundry.core.diagnostics import render_json, render_text
+from dagfoundry.exporters.python import ExportError, export_pipelines
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -83,3 +85,57 @@ def init(
             ) from None
         typer.echo(f"Created {file}")
     typer.echo(f"\nNext: dagfoundry validate {folder / 'pipelines'}")
+
+
+@app.command()
+def export(
+    paths: Annotated[
+        list[Path], typer.Argument(help="Pipeline files, and folders to search for them.")
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Folder to write exported DAG files and manifest."),
+    ],
+    tracking: Annotated[
+        bool,
+        typer.Option(
+            "--tracking/--no-tracking",
+            help="Attach container-backed pipeline run tracking via attach_run_tracking(dag).",
+        ),
+    ] = False,
+    require_digest: Annotated[
+        bool,
+        typer.Option(
+            "--require-digest",
+            help="Fail unless every container image is pinned to an immutable @sha256 digest.",
+        ),
+    ] = False,
+    output_format: Annotated[
+        OutputFormat, typer.Option("--format", help="Text for people or JSON for tools.")
+    ] = OutputFormat.TEXT,
+) -> None:
+    """Export validated pipelines to standalone Python DAG files and a deployment manifest."""
+    try:
+        result = export_pipelines(
+            paths,
+            output_dir=output,
+            attach_tracking=tracking,
+            require_digest=require_digest,
+        )
+    except ExportError as error:
+        typer.echo(f"Export failed: {error}", err=True)
+        raise typer.Exit(ExitCode.INPUT_ERRORS) from None
+
+    if result.has_errors:
+        if output_format is OutputFormat.JSON:
+            typer.echo(render_json(result.diagnostics).encode("utf-8"))
+        else:
+            render_text(result.diagnostics, Console(), "No files were written.")
+        raise typer.Exit(ExitCode.INPUT_ERRORS)
+
+    if output_format is OutputFormat.JSON:
+        typer.echo(json.dumps(result.manifest, indent=2, sort_keys=True).encode("utf-8"))
+    else:
+        count = len(result.exported)
+        noun = "pipeline" if count == 1 else "pipelines"
+        typer.echo(f"Exported {count} {noun} to {output} (manifest: {output / 'manifest.json'}).")
