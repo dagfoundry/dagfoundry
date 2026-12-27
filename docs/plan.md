@@ -170,12 +170,17 @@ This is the proposed rule for schema changes while milestones are still landing.
 | The coverage milestone grows without limit | Ship it in increments with a published support list and reject everything else explicitly |
 | No pilot team is available | Use public dag-factory repositories for the corpus and state that the results come from public examples |
 
+## Decisions made
+
+| Decision | Decided | Result |
+| --- | --- | --- |
+| Project name | 27 December 2026 | **DagFoundry.** The package and CLI are `dagfoundry`, and diagnostics use the `DF` prefix. The project owns the [`dagfoundry` GitHub organization](https://github.com/dagfoundry). On that date PyPI had no project named `dagfoundry` or `dag-foundry`, and `dagfoundry` was unregistered under `.com`, `.org`, `.net`, `.dev`, `.io`, `.app` and `.ai`. A web search found no other product with the name. The PyPI project and domains are unclaimed, but nothing reserves them. No trademark search has been done |
+| License | 27 December 2026 | **Apache 2.0**, declared as `Apache-2.0` in `pyproject.toml` with the full text in [LICENSE](../LICENSE). Keep the implementation independent and review attribution if reusing any upstream code |
+
 ## Decisions still open
 
 | Decision | Needed by | Current proposal |
 | --- | --- | --- |
-| Project name. Confirm the availability of the name, GitHub organization, PyPI project and domain. Local project creation reserves none of them | v0.1 exit, because the package name, CLI name and `DF` diagnostic prefix depend on it | DagFoundry |
-| License | Before the repository is public or anything is distributed | Apache 2.0. Keep the implementation independent and review attribution if reusing any upstream code |
 | Python and Airflow versions for the first test matrix | v0.1, for the pinned environment | Python 3.11+ with selected Airflow 3 releases |
 | First-party provider adapters | After the v0.2 pilot results and before v0.5 | Choose from pilot workloads. Publish separate coverage for offline schema checks, real operator construction and export |
 | Airflow 2 support | After 1.0 | Out of scope until then. Decide whether demand justifies a separate compatibility target |
