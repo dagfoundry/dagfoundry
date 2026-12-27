@@ -1,0 +1,146 @@
+"""Checks on `dagfoundry validate`."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+NOTE = "Airflow provider checks have not run."
+
+HEADER = """\
+version: 1
+pipeline:
+  name: NAME
+  schedule: "0 2 * * *"
+  start_date: "2026-01-01"
+tasks:
+"""
+
+# The three invalid edits that docs/authoring.md shows.
+CUSTOMER = (
+    HEADER
+    + """\
+  extract:
+    uses: empty.run@1
+  transform:
+    uses: empty.run@1
+    needs: [extractt]
+"""
+)
+ORDERS = (
+    HEADER
+    + """\
+  extract:
+    uses: empty.run@1
+    needs: [load]
+  transform:
+    uses: empty.run@1
+    needs: [extract]
+  load:
+    uses: empty.run@1
+    needs: [transform]
+"""
+)
+PAYMENT = (
+    HEADER
+    + """\
+  pay:
+    uses: shell.run@1
+    with:
+      command: python pay.py
+      retry_count: 3
+"""
+)
+
+
+def validate(folder: Path, *arguments: str, **env: str) -> tuple[int, str]:
+    """Run the command in a folder, and return its exit code and what it printed."""
+    result = subprocess.run(
+        [sys.executable, "-m", "dagfoundry.cli", "validate", *arguments],
+        cwd=folder,
+        check=False,
+        capture_output=True,
+        env={**os.environ, **env},
+    )
+    assert result.stderr == b""
+    return result.returncode, result.stdout.decode("utf-8").replace("\r\n", "\n")
+
+
+@pytest.fixture
+def pipelines(tmp_path: Path) -> Path:
+    """Make a folder with one valid pipeline."""
+    folder = tmp_path / "pipelines"
+    folder.mkdir()
+    write(folder, "good", HEADER + "  only: {uses: empty.run@1}\n")
+    return folder
+
+
+def write(folder: Path, name: str, content: str) -> None:
+    (folder / f"{name}.yaml").write_text(content.replace("NAME", name), encoding="utf-8")
+
+
+def test_a_valid_folder_succeeds_and_says_what_was_not_checked(pipelines: Path) -> None:
+    assert validate(pipelines.parent, "pipelines") == (0, f"No errors. {NOTE}\n")
+
+
+def test_all_errors_are_reported_together(pipelines: Path) -> None:
+    write(pipelines, "customer", CUSTOMER)
+    write(pipelines, "orders", ORDERS)
+    write(pipelines, "payment", PAYMENT)
+    code, output = validate(pipelines.parent, "pipelines/", PYTHONIOENCODING="utf-8")
+    assert code == 1
+    assert output == (
+        "DF101  pipelines/customer.yaml:11  tasks.transform.needs[0]\n"
+        '       Unknown task "extractt". Did you mean "extract"?\n'
+        "DF203  pipelines/orders.yaml:15  tasks.load.needs\n"
+        "       Dependency cycle: extract → transform → load → extract\n"
+        "       pipelines/orders.yaml:9  extract needs load\n"
+        "       pipelines/orders.yaml:12  transform needs extract\n"
+        "DF304  pipelines/payment.yaml:11  tasks.pay.with.retry_count\n"
+        '       Unknown parameter "retry_count". Use task-level "retries".\n'
+        f"3 errors in 3 files. {NOTE}\n"
+    )
+
+
+def test_json_output_is_utf_8_in_any_locale(pipelines: Path) -> None:
+    write(pipelines, "orders", ORDERS)
+    code, output = validate(
+        pipelines.parent, "pipelines", "--format", "json", PYTHONIOENCODING="ascii"
+    )
+    assert code == 1
+    document = json.loads(output)
+    assert document["summary"] == {
+        "errors": 1,
+        "warnings": 0,
+        "files": 1,
+        "airflow_checked": False,
+    }
+    (diagnostic,) = document["diagnostics"]
+    assert diagnostic["code"] == "DF203"
+    assert "extract → transform" in diagnostic["message"]
+
+
+def test_json_output_of_a_valid_folder_has_no_diagnostics(pipelines: Path) -> None:
+    code, output = validate(pipelines.parent, "pipelines", "--format=json")
+    assert code == 0
+    assert json.loads(output)["diagnostics"] == []
+
+
+def test_a_wrong_path_fails(tmp_path: Path) -> None:
+    code, output = validate(tmp_path, "missing.yaml")
+    assert code == 1
+    assert output.startswith("DF001  missing.yaml\n")
+
+
+@pytest.mark.parametrize("arguments", [[], ["pipelines", "--format", "xml"]])
+def test_wrong_usage_exits_with_2(pipelines: Path, arguments: list[str]) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "dagfoundry.cli", "validate", *arguments],
+        cwd=pipelines.parent,
+        check=False,
+        capture_output=True,
+    )
+    assert result.returncode == 2

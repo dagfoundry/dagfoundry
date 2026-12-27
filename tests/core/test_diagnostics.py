@@ -215,6 +215,12 @@ def test_text_from_the_input_is_not_markup_and_is_not_wrapped() -> None:
     ]
 
 
+def test_the_summary_line_can_end_with_a_note() -> None:
+    output = io.StringIO()
+    render_text([], Console(file=output), "Something was not checked.")
+    assert output.getvalue() == "No errors. Something was not checked.\n"
+
+
 def test_control_characters_are_escaped_in_text() -> None:
     output = text_of(problem(message='Unknown task "\x1b[31m\x9b0m\r\nDF203\t".'))
     assert r'Unknown task "\x1b[31m\x9b0m\r\nDF203\t".' in output
@@ -243,7 +249,7 @@ def test_json_output() -> None:
     warning = problem("données.yaml", severity=Severity.WARNING)
     output = render_json([warning, CYCLE, UNKNOWN_TASK])
     assert json.loads(output) == {
-        "summary": {"errors": 2, "warnings": 1, "files": 3},
+        "summary": {"errors": 2, "warnings": 1, "files": 3, "airflow_checked": False},
         "diagnostics": [
             {
                 "code": "DF101",

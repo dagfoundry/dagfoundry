@@ -141,8 +141,8 @@ def format_path(path: LogicalPath) -> str:
     return text
 
 
-def render_text(diagnostics: Iterable[Diagnostic], console: Console) -> None:
-    """Print diagnostics for a person to read, then a summary line."""
+def render_text(diagnostics: Iterable[Diagnostic], console: Console, note: str = "") -> None:
+    """Print diagnostics for a person to read, then a summary line that ends with the note."""
 
     def line(text: str) -> Text:
         # Text keeps the string as it is, so "[red]" in a file is not read as Rich markup.
@@ -171,9 +171,8 @@ def render_text(diagnostics: Iterable[Diagnostic], console: Console) -> None:
         for count, noun in ((counts["errors"], "error"), (counts["warnings"], "warning"))
         if count
     )
-    lines.append(
-        line(f"{problems} in {_plural(counts['files'], 'file')}." if problems else "No errors.")
-    )
+    summary = f"{problems} in {_plural(counts['files'], 'file')}." if problems else "No errors."
+    lines.append(line(f"{summary} {note}".rstrip()))
     # Soft wrapping leaves long lines whole when the output goes to a file or a pipe.
     console.print(Text("\n").join(lines), soft_wrap=True)
 
@@ -182,7 +181,8 @@ def render_json(diagnostics: Iterable[Diagnostic]) -> str:
     """Return diagnostics as JSON for tools. Every key is always present."""
     ordered = sort_diagnostics(diagnostics)
     document = {
-        "summary": _count(ordered),
+        # Nothing in this release checks a pipeline against Airflow. Say so to tools as well.
+        "summary": {**_count(ordered), "airflow_checked": False},
         "diagnostics": [
             {
                 "code": diagnostic.code,

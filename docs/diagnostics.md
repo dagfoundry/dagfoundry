@@ -4,7 +4,7 @@
 
 A diagnostic describes one problem in a configuration file. It has a code, a severity, a place in a file and a message. It can also suggest a fix. One run reports every problem it can find, not only the first.
 
-**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. Reading files and checking their shape report DF001 to DF009. The other checks and the `dagfoundry validate` command are not built yet.
+`dagfoundry validate` prints diagnostics as text, or as JSON with `--format json`. It exits with 0 if there are no errors, 1 if there are, 2 if the command line is wrong and 70 if DagFoundry itself crashed.
 
 ## Codes
 
@@ -49,7 +49,7 @@ DF203  orders.yaml:48  tasks.load.needs
        Dependency cycle: extract → transform → load → extract
        orders.yaml:12  extract needs load
        orders.yaml:30  transform needs extract
-2 errors in 2 files.
+2 errors in 2 files. Airflow provider checks have not run.
 ```
 
 - The first line has the code, the file and line, and the path of the field. A problem with a whole file has no line.
@@ -65,7 +65,8 @@ DF203  orders.yaml:48  tasks.load.needs
   "summary": {
     "errors": 1,
     "warnings": 0,
-    "files": 1
+    "files": 1,
+    "airflow_checked": false
   },
   "diagnostics": [
     {
@@ -90,6 +91,7 @@ DF203  orders.yaml:48  tasks.load.needs
 
 - `severity` is `error` or `warning`.
 - `summary.files` counts the files that have a problem, not the files that were checked.
+- `summary.airflow_checked` is always `false` in this release. `validate` never imports Airflow, so it cannot tell whether the providers accept a pipeline.
 - `line` and `column` count from 1.
 - `path` is a list. A string is a key and a number is a position in a list, counted from 0.
 - Every key is always present. `line`, `column` and `suggestion` are `null` when there is no value.
