@@ -1,0 +1,85 @@
+# Diagnostics
+
+[Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Authoring](authoring.md)
+
+A diagnostic describes one problem in a configuration file. It has a code, a severity, a place in a file and a message. It can also suggest a fix. One run reports every problem it can find, not only the first.
+
+**Status.** The codes and both output formats exist in `dagfoundry.core.diagnostics`. The checks that report them and the `dagfoundry validate` command are not built yet.
+
+## Codes
+
+A code is `DF` and three digits. Its meaning never changes once released, so scripts can rely on it. The first digit gives the kind of problem.
+
+| Range | Kind of problem |
+| --- | --- |
+| DF0xx | Reading files and the shape of the input |
+| DF1xx | References to something that does not exist |
+| DF2xx | The task graph |
+| DF3xx | Operations and their parameters |
+
+| Code | Title | Example | How to fix it |
+| --- | --- | --- | --- |
+| DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
+| DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract` | Remove one of the listed dependencies |
+| DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
+
+To add a code, add it to `CODES` in `src/dagfoundry/core/diagnostics.py` and to the table above. A diagnostic with an unregistered code cannot be created. The tests fail if the source uses an unregistered code, or if this page and `CODES` disagree.
+
+## Text output
+
+```text
+DF101  customer.yaml:21  tasks.transform.needs[0]
+       Unknown task "extractt". Did you mean "extract"?
+DF203  orders.yaml:48  tasks.load.needs
+       Dependency cycle: extract → transform → load → extract
+       orders.yaml:12  extract needs load
+       orders.yaml:30  transform needs extract
+2 errors in 2 files.
+```
+
+- The first line has the code, the file and line, and the path of the field. A problem with a whole file has no line.
+- The message and the suggestion follow. The message of a warning starts with `Warning:`.
+- Related places come last, each with a label. A repeated definition or a cycle needs more than one place.
+- A key with anything other than letters, digits, `_` and `-` is quoted in the path, as in `tasks["a.b"].needs[0]`.
+- Control characters are shown as escapes such as `\n`. So are characters that the output encoding does not have.
+
+## JSON output
+
+```json
+{
+  "summary": {
+    "errors": 1,
+    "warnings": 0,
+    "files": 1
+  },
+  "diagnostics": [
+    {
+      "code": "DF101",
+      "severity": "error",
+      "file": "customer.yaml",
+      "line": 21,
+      "column": 13,
+      "path": [
+        "tasks",
+        "transform",
+        "needs",
+        0
+      ],
+      "message": "Unknown task \"extractt\".",
+      "suggestion": "Did you mean \"extract\"?",
+      "related": []
+    }
+  ]
+}
+```
+
+- `severity` is `error` or `warning`.
+- `summary.files` counts the files that have a problem, not the files that were checked.
+- `line` and `column` count from 1.
+- `path` is a list. A string is a key and a number is a position in a list, counted from 0.
+- Every key is always present. `line`, `column` and `suggestion` are `null` when there is no value.
+- Each entry in `related` has `file`, `line`, `column` and `label`.
+
+## Order
+
+Both formats list diagnostics by file, line, column and code. A problem with a whole file comes before the others in that file. The same diagnostics always give the same output.
