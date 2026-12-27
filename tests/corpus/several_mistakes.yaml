@@ -1,0 +1,11 @@
+# Each mistake is reported once, and nothing that only follows from another one is.
+# expect: DF008 9:12 tasks.extract
+# expect: DF101 10:42 tasks.transform.needs[0]
+# expect: DF301 11:16 tasks.load.uses
+version: 1
+pipeline: {name: several_mistakes, schedule: null, start_date: "2026-01-01"}
+tasks:
+  start: {uses: empty.run@1}
+  extract: null
+  transform: {uses: empty.run@1, needs: [extrac, extract]}
+  load: {uses: sql.exec@1, with: {query: 5}, needs: [extract, transform]}

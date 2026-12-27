@@ -1,0 +1,5 @@
+# expect: DF203 5:40 tasks.extract.needs
+version: 1
+pipeline: {name: cycle_of_one, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1, needs: [extract]}

@@ -1,0 +1,12 @@
+# expect: DF306 11:18 tasks.load.with.arguments.records
+version: 1
+pipeline: {name: output_reference, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1}
+  load:
+    uses: python.call@1
+    with:
+      callable: load
+      arguments:
+        records: {from: extract, output: records}
+    needs: [extract]

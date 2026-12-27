@@ -1,0 +1,7 @@
+# Nobody can tell which callables exist, so this file has no error of its own.
+version: 1
+pipeline: {name: broken_project_file, schedule: null, start_date: "2026-01-01"}
+tasks:
+  clean:
+    uses: python.call@1
+    with: {callable: load_orders}

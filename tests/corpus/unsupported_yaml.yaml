@@ -1,0 +1,4 @@
+# expect: DF003 4:12 pipeline
+version: 1
+# The tag would run code in some YAML readers.
+pipeline:  !!python/object:os.system {}

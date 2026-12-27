@@ -1,0 +1,8 @@
+# expect: DF006 5:3 pipeline.scheduel
+version: 1
+pipeline:
+  name: misspelled_field
+  scheduel: "@daily"
+  start_date: "2026-01-01"
+tasks:
+  extract: {uses: empty.run@1}

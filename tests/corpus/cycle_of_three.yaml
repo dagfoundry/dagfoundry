@@ -1,0 +1,9 @@
+# expect: DF203 7:37 tasks.load.needs
+version: 1
+pipeline: {name: cycle_of_three, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1, needs: [load]}
+  transform: {uses: empty.run@1, needs: [extract]}
+  load: {uses: empty.run@1, needs: [transform]}
+  # Waits for the cycle, and is not part of it.
+  report: {uses: empty.run@1, needs: [load]}

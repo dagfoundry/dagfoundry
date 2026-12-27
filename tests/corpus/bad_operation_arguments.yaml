@@ -1,0 +1,23 @@
+# expect: DF302 9:5 tasks.missing.with.command
+# expect: DF303 14:16 tasks.wrong_type.with.command
+# expect: DF304 18:7 tasks.misspelled.with.comand
+# expect: DF304 23:7 tasks.misplaced.with.retry_count
+version: 1
+pipeline: {name: bad_operation_arguments, schedule: null, start_date: "2026-01-01"}
+tasks:
+  missing:
+    with: {}
+    uses: shell.run@1
+  wrong_type:
+    uses: shell.run@1
+    with:
+      command: 42
+  misspelled:
+    uses: shell.run@1
+    with:
+      comand: ls
+  misplaced:
+    uses: shell.run@1
+    with:
+      command: ls
+      retry_count: 3

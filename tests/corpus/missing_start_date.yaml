@@ -1,0 +1,7 @@
+# expect: DF007 3:1 pipeline.start_date
+version: 1
+pipeline:
+  name: missing_start_date
+  schedule: null
+tasks:
+  extract: {uses: empty.run@1}

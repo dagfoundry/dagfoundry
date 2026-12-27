@@ -1,0 +1,6 @@
+# expect: DF004 6:3 tasks.extract
+version: 1
+pipeline: {name: repeated_task, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1}
+  extract: {uses: shell.run@1}

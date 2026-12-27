@@ -1,0 +1,8 @@
+# expect: DF101 8:13 tasks.transform.needs[0]
+version: 1
+pipeline: {name: misspelled_reference, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract: {uses: empty.run@1}
+  transform:
+    uses: empty.run@1
+    needs: [extractt]

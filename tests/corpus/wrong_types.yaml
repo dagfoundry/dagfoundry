@@ -1,0 +1,11 @@
+# expect: DF008 7:12 pipeline.catchup
+# expect: DF008 10:17 tasks.load.needs
+version: 1
+pipeline:
+  name: wrong_types
+  schedule: null
+  catchup: "false"
+  start_date: "2026-01-01"
+tasks:
+  load: {needs: extract, uses: empty.run@1}
+  extract: {uses: empty.run@1}

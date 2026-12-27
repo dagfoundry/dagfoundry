@@ -1,0 +1,9 @@
+# The parameters are not checked, since only the operation knows them.
+# expect: DF301 7:11 tasks.extract.uses
+version: 1
+pipeline: {name: unknown_operation, schedule: null, start_date: "2026-01-01"}
+tasks:
+  extract:
+    uses: shell.rum@1
+    with: {comand: ls}
+  load: {uses: empty.run@1, needs: [extract]}
