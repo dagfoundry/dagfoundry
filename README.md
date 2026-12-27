@@ -1,8 +1,43 @@
 # DagFoundry
 
-**A proposed compiler for Apache Airflow pipelines.** Define a workflow in YAML, check its dependencies locally, and see which DAGs a change affects before deploying it.
+**A compiler for Apache Airflow pipelines.** Define a workflow in YAML, check it without Airflow, and load it as a DAG. Later versions will show which DAGs a change affects before you deploy it.
 
-**Status — planning and Python package scaffold.** This repository includes the design, source review, example configurations and an offline demonstration. The compiler, CLI, Airflow adapter and Python API are planned. No release has been published from this project.
+**Status: before the first release.** Version 0.1 works from a source checkout: YAML files, offline validation, a test helper and DAGs for Airflow 3. Nothing has been published yet. Reviewing changes, templates and Python export are planned, as the [plan](docs/plan.md) describes. The file format can change between minor versions until 1.0.
+
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/) and a copy of this repository. Airflow is not needed. In the project folder, install the project and check an example.
+
+```console
+$ uv sync
+$ uv run dagfoundry validate examples/customer.yaml
+No errors. Airflow provider checks have not run.
+```
+
+Now make a mistake. Change `needs: [extract]` to `needs: [extractt]` in that file and run the command again.
+
+```console
+$ uv run dagfoundry validate examples/customer.yaml
+DF101  examples/customer.yaml:24  tasks.transform.needs[0]
+       Unknown task "extractt". Did you mean "extract"?
+1 error in 1 file. Airflow provider checks have not run.
+```
+
+To start your own project, create one with a pipeline and a test for it.
+
+```console
+$ uv run dagfoundry init my-project
+$ uv run dagfoundry validate my-project/pipelines
+$ uv run pytest my-project/tests
+```
+
+To run the pipelines, [load them in Airflow](docs/authoring.md#load-the-dags-in-airflow).
+
+| To find | Read |
+| --- | --- |
+| Every field of a pipeline file and of the project file | [Schema](docs/schema.md) |
+| The operations a task can use | [Operations](docs/operations.md) |
+| What an error code means and how to fix it | [Diagnostics](docs/diagnostics.md) |
 
 ## Start here
 
@@ -12,7 +47,7 @@
 | Why use it alongside or instead of dag-factory? | [Source comparison and migration strategy](docs/comparison.md) |
 | How would a reviewer spot an inherited change? | [Interactive change-impact demo](docs/change-impact.html) — open the file in a browser |
 | How would the compiler work? | [Architecture and proposed package structure](docs/architecture.md) |
-| What would it look like to use? | [Authoring guide, proposed CLI and Python API](docs/authoring.md) |
+| How do I use it, and what comes later? | [Authoring guide, CLI and Python API](docs/authoring.md) |
 
 ## The first use case
 
@@ -22,16 +57,27 @@ The [demo](docs/change-impact.html) shows both scenarios with data from an exist
 
 ## Repository contents
 
-- [Example pipeline](examples/customer.yaml), [ingestion template](examples/templates/database_ingestion.yaml), [template instances](examples/ingestion.yaml) and [policy example](examples/policies.yaml) illustrate the proposed format.
-- [Python project metadata](pyproject.toml) and [package namespace](src/dagfoundry/__init__.py) reserve the local structure for implementation. No Airflow installation is needed to read the design.
+- The [customer](examples/customer.yaml) and [orders](examples/orders.yaml) pipelines are valid today. The [ingestion template](examples/templates/database_ingestion.yaml), [template instances](examples/ingestion.yaml) and [policy example](examples/policies.yaml) show planned features, and `validate` rejects them.
+- The package is in `src/dagfoundry`. Only `dagfoundry.airflow` imports Airflow.
+- `tests/corpus` has invalid pipeline files, each with the diagnostics it must give.
 - The [comparison](docs/comparison.md) is pinned to [Astronomer dag-factory 1.1.0, commit 2e2ca5e](https://github.com/astronomer/dag-factory/tree/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232). It describes that checkout, not every subsequent release.
 
-## Local check
+## Run the checks
 
-From the project root with Python 3.11 or later, verify that the package namespace imports without Airflow.
+These are the checks that CI runs without Airflow. They work on Windows, macOS and Linux.
 
-```powershell
-python -B -c "import sys; sys.path.insert(0, 'src'); import dagfoundry; print(dagfoundry.__file__)"
+```console
+$ uv run ruff check .
+$ uv run ruff format --check .
+$ uv run mypy
+$ uv run pytest
 ```
 
-DagFoundry is planned as an independent project. Apache Airflow would schedule and execute the generated DAGs. FlowMesh remains a separate framework.
+The integration tests are skipped unless Airflow is installed. Airflow does not run on Windows itself, so use Linux, macOS or WSL with Python 3.13.
+
+```console
+$ uv sync --group airflow
+$ uv run --group airflow pytest
+```
+
+DagFoundry is an independent project. Apache Airflow schedules and executes the generated DAGs. FlowMesh remains a separate framework.

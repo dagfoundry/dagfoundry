@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dagfoundry"
 version = "0.0.0.dev0"
-description = "A planned configuration compiler for Apache Airflow DAGs"
+description = "A configuration compiler for Apache Airflow DAGs"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 2 - Pre-Alpha",
     "Private :: Do Not Upload",
 ]
 # Keep each minimum at or below the version in the Airflow constraints named in

@@ -6,7 +6,7 @@
 
 *Define. Validate. Plan. Deploy.*
 
-This is a design proposal. The project currently contains planning materials, examples and a Python package scaffold. Version numbers below are milestones, not shipped capabilities. Milestones are ordered by dependency and carry no dates.
+The features of v0.1 are built and not released yet. Everything after v0.1 is a proposal. Version numbers below are milestones, not releases. Milestones are ordered by dependency and carry no dates.
 
 ## Product decision
 
