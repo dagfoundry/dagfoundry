@@ -23,7 +23,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF002 | Invalid YAML | `schedule: @daily`, because plain text cannot start with `@` | Correct the text at that place. Quotes often help, as in `"@daily"` |
 | DF003 | Unsupported YAML | A tag such as `!include`, or a key that is not a string, such as `2026:` | Remove the tag, or put quotes around the key |
 | DF004 | Repeated key | `extract` defined twice under `tasks` | Keep one definition, or rename one of them |
-| DF005 | Empty folder | `dagfoundry validate pipelines/` when `pipelines` has no YAML files | Check the path. Files and folders that start with a dot are left out |
+| DF005 | Empty folder | `dagfoundry validate pipelines/` when `pipelines` has no pipeline files | Check the path. The project file and names that start with a dot are left out |
 | DF006 | Unknown field | `scheduel: "@daily"` | Correct the name. The [schema](schema.md) lists every field |
 | DF007 | Missing field | A pipeline without `start_date` | Add the field |
 | DF008 | Invalid value | `catchup: "false"`, or `timezone: Paris` | Use a value that the [schema](schema.md) allows |

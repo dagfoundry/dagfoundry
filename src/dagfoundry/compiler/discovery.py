@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from dagfoundry.compiler.project import PROJECT_FILE
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, SourceLocation
 
 _EXTENSIONS = (".yaml", ".yml")
@@ -13,8 +14,8 @@ def discover_files(inputs: Iterable[Path], collector: DiagnosticCollector) -> tu
     """Return the given files and the YAML files in the given folders, each file once.
 
     A file that is named directly is returned whatever its extension, and even if it does not
-    exist, because the parser reports that. Folders are searched to any depth, leaving out names
-    that start with a dot and links to other folders.
+    exist, because the parser reports that. Folders are searched to any depth, leaving out project
+    files, names that start with a dot and links to other folders.
     """
     # Keyed by the real path, since a file can be reached by several names. The result must not
     # depend on which name came first.
@@ -36,7 +37,9 @@ def _files_in(folder: Path, collector: DiagnosticCollector) -> list[Path]:
         files += [
             Path(parent, name)
             for name in names
-            if name.lower().endswith(_EXTENSIONS) and not name.startswith(".")
+            if name.lower().endswith(_EXTENSIONS)
+            and not name.startswith(".")
+            and name != PROJECT_FILE
         ]
     for error in errors:
         collector.add(
@@ -52,7 +55,7 @@ def _files_in(folder: Path, collector: DiagnosticCollector) -> list[Path]:
             Diagnostic(
                 code="DF005",
                 location=SourceLocation(folder.as_posix()),
-                message="The folder has no .yaml or .yml files.",
+                message="The folder has no pipeline files (.yaml or .yml).",
             )
         )
     return files

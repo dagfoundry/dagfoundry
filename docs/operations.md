@@ -61,16 +61,16 @@ tasks:
 
 ## Register a Python callable
 
-A task can only call a callable that the project has registered. Give it a name and an import path, written as `package.module:function`.
+A task can only call a callable that the project has registered. List it in `dagfoundry.yaml`, the [project file](schema.md#project-file), with a name and an import path written as `package.module:function`.
 
-```python
-from dagfoundry.registry.operations import CallableRegistry
+```yaml
+version: 1
 
-callables = CallableRegistry()
-callables.register("clean_orders", "customer_pipeline.tasks:clean_orders")
+callables:
+  clean_orders: customer_pipeline.tasks:clean_orders
 ```
 
-Registering checks how the import path is written. It does not import the module, so a wrong module or function name is not found offline. Registering the same name twice is an error.
+Validation checks how the import path is written. It does not import the module, so a wrong module or function name is not found offline. Airflow imports it when it loads the DAG, and the module must be importable there.
 
 ## What happens in Airflow
 

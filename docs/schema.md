@@ -36,7 +36,7 @@ tasks:
 
 ## Which files are read
 
-DagFoundry reads each file it is given, and every `.yaml` and `.yml` file inside each folder it is given, at any depth. In a folder it leaves out names that start with a dot, such as `.github`, and links to other folders. A folder with no YAML files is an error, so a wrong path cannot pass as a successful check.
+DagFoundry reads each file it is given, and every `.yaml` and `.yml` file inside each folder it is given, at any depth. In a folder it leaves out [project files](#project-file), names that start with a dot, such as `.github`, and links to other folders. A folder with no pipeline files is an error, so a wrong path cannot pass as a successful check.
 
 Each file is read once, even if it is reached in more than one way. Files are always taken in the same order, whatever the operating system or the order in which they were given.
 
@@ -90,6 +90,24 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
 
 A task cannot need itself, and tasks cannot need each other in a loop.
+
+## Project file
+
+A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. For now that is the list of Python callables that a [`python.call@1`](operations.md) task can name.
+
+```yaml
+version: 1
+
+callables:
+  clean_orders: customer_pipeline.tasks:clean_orders
+```
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `version` | integer | Yes | | `1` | Selects the schema. Only `1` exists |
+| `callables` | mapping of name to import path | No | `{}` | `{clean_orders: customer_pipeline.tasks:clean_orders}` | The callables that tasks can use, written as `package.module:function` |
+
+DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables needs no such file.
 
 ## Rules for every field
 

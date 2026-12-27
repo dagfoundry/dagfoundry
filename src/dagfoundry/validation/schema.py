@@ -132,7 +132,7 @@ class TaskSettings(StrictFields):
 
 
 class PipelineFile(StrictFields):
-    """A whole version 1 file."""
+    """A whole version 1 pipeline file."""
 
     version: int
     pipeline: PipelineSettings
@@ -143,6 +143,13 @@ class PipelineFile(StrictFields):
         ],
         Field(min_length=1),
     ]
+
+
+class ProjectFile(StrictFields):
+    """A whole version 1 project file. The import paths are checked when they are registered."""
+
+    version: int
+    callables: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -170,23 +177,9 @@ class CheckedFile:
 
 def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> CheckedFile | None:
     """Check one file. Return None if there is nothing in it that later checks could use."""
-    if not isinstance(source.data, dict):
-        _report_not_a_mapping(source, collector)
+    if not _has_known_version(source, collector) or not isinstance(source.data, dict):
         return None
-    version = source.data.get("version")
-    if type(version) is int and version != SCHEMA_VERSION:
-        collector.add(
-            Diagnostic(
-                code="DF009",
-                location=source.locate_value(("version",)),
-                path=("version",),
-                message=f"Schema version {version} is not supported.",
-                suggestion=f"Use version {SCHEMA_VERSION}.",
-            )
-        )
-        return None
-
-    content, problems = check_shape(PipelineFile, _model_at, source, collector)
+    content, problems = _check_shape(PipelineFile, _pipeline_model_at, source, collector)
 
     def usable(path: LogicalPath, default: Any = None) -> Any:
         """Return the value at a path, unless a problem concerns it or something around it."""
@@ -217,7 +210,34 @@ def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> C
     )
 
 
-def _model_at(path: LogicalPath) -> type[BaseModel]:
+def check_project_file(source: ParsedFile, collector: DiagnosticCollector) -> ProjectFile | None:
+    """Check a project file. Return None if there is any problem."""
+    if not _has_known_version(source, collector):
+        return None
+    return _check_shape(ProjectFile, lambda path: ProjectFile, source, collector)[0]
+
+
+def _has_known_version(source: ParsedFile, collector: DiagnosticCollector) -> bool:
+    """Say whether version 1 can describe the file. A missing version is reported with the rest."""
+    if not isinstance(source.data, dict):
+        _report_not_a_mapping(source, collector)
+        return False
+    version = source.data.get("version")
+    if type(version) is not int or version == SCHEMA_VERSION:
+        return True
+    collector.add(
+        Diagnostic(
+            code="DF009",
+            location=source.locate_value(("version",)),
+            path=("version",),
+            message=f"Schema version {version} is not supported.",
+            suggestion=f"Use version {SCHEMA_VERSION}.",
+        )
+    )
+    return False
+
+
+def _pipeline_model_at(path: LogicalPath) -> type[BaseModel]:
     if not path:
         return PipelineFile
     return PipelineSettings if path == ("pipeline",) else TaskSettings
@@ -226,7 +246,7 @@ def _model_at(path: LogicalPath) -> type[BaseModel]:
 Model = TypeVar("Model", bound=BaseModel)
 
 
-def check_shape(
+def _check_shape(
     model: type[Model],
     model_at: Callable[[LogicalPath], type[BaseModel]],
     source: ParsedFile,

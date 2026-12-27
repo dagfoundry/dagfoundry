@@ -12,6 +12,7 @@ from dagfoundry.validation.schema import (
     CheckedFile,
     PipelineFile,
     PipelineSettings,
+    ProjectFile,
     TaskSettings,
     UsableTask,
     check_pipeline_file,
@@ -88,7 +89,7 @@ def test_optional_fields_have_the_documented_defaults(tmp_path: Path) -> None:
 def test_the_docs_list_every_field() -> None:
     page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
     documented = re.findall(r"^\| `(\w+)` \| .* \| (Yes|No) \|", page, flags=re.MULTILINE)
-    models = (PipelineFile, PipelineSettings, TaskSettings)
+    models = (PipelineFile, PipelineSettings, TaskSettings, ProjectFile)
     assert documented == [
         (name, "Yes" if field.is_required() else "No")
         for model in models

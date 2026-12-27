@@ -115,7 +115,7 @@ def test_a_folder_without_yaml_files_is_reported() -> None:
     files, (diagnostic,) = discover("a", "b")
     assert files == ["a/x.yaml"]
     assert (diagnostic.code, diagnostic.location.file) == ("DF005", "b")
-    assert diagnostic.message == "The folder has no .yaml or .yml files."
+    assert diagnostic.message == "The folder has no pipeline files (.yaml or .yml)."
 
 
 def test_a_folder_that_cannot_be_read_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,3 +150,12 @@ def test_links_to_files_are_used_and_links_to_folders_are_not() -> None:
     assert discover("p/folder") == (["p/folder/a.yaml", "p/folder/c.yaml"], ())
     # The link and its target are the same file.
     assert discover("p", "shared") == (["p/a.yaml", "p/b.yaml", "shared/c.yaml"], ())
+
+
+def test_a_project_file_is_not_a_pipeline_file(tmp_path: Path) -> None:
+    (tmp_path / "dagfoundry.yaml").touch()
+    collector = DiagnosticCollector()
+    assert discover_files([tmp_path], collector) == ()
+    assert [diagnostic.code for diagnostic in collector.diagnostics] == ["DF005"]
+    (tmp_path / "a.yaml").touch()
+    assert discover_files([tmp_path], DiagnosticCollector()) == (tmp_path / "a.yaml",)
