@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from dagfoundry.compiler.compiler import Compilation, compile_pipelines
+from dagfoundry.compiler.compiler import Compilation, compile_pipelines, find_pipeline
+from dagfoundry.core.diagnostics import DiagnosticCollector
 from dagfoundry.core.models import FieldKey
+from dagfoundry.parsers.yaml import ParsedFile, parse_yaml
 
 CUSTOMER = Path(__file__).parents[2] / "examples/customer.yaml"
 
@@ -147,3 +149,35 @@ def test_the_order_of_the_inputs_does_not_change_the_result(tmp_path: Path) -> N
     assert [pipeline.model for pipeline in first.pipelines] == [
         pipeline.model for pipeline in second.pipelines
     ]
+
+
+def test_finding_a_pipeline_parses_only_the_files_that_mention_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path, orders=VALID, orders_eu=VALID, customers=VALID, broken="version: [\n")
+    parsed: list[str] = []
+
+    def record(file: Path, collector: DiagnosticCollector) -> ParsedFile | None:
+        parsed.append(file.name)
+        return parse_yaml(file, collector)
+
+    monkeypatch.setattr("dagfoundry.compiler.compiler.parse_yaml", record)
+    pipeline = find_pipeline(tmp_path, "orders")
+    assert pipeline is not None
+    assert pipeline.model.dag_id == "orders"
+    assert parsed == ["orders.yaml", "orders_eu.yaml"]
+
+
+def test_an_error_in_another_file_that_mentions_the_dag_id_is_ignored(tmp_path: Path) -> None:
+    write(tmp_path, orders=VALID, broken="# Runs after orders\nversion: [\n")
+    pipeline = find_pipeline(tmp_path, "orders")
+    assert pipeline is not None
+    assert pipeline.file == tmp_path / "orders.yaml"
+
+
+def test_a_pipeline_that_is_unknown_broken_or_ambiguous_is_not_found(tmp_path: Path) -> None:
+    twice = VALID.replace("NAME", "twice")
+    write(tmp_path, a=twice, b=twice, invalid=VALID.replace("empty.run", "empty.walk"))
+    assert find_pipeline(tmp_path, "missing") is None
+    assert find_pipeline(tmp_path, "invalid") is None
+    assert find_pipeline(tmp_path, "twice") is None

@@ -9,6 +9,9 @@ import pytest
 pytest.importorskip("airflow")
 
 from airflow.dag_processing.dagbag import DagBag
+from airflow.sdk.definitions._internal.dag_parsing_context import (
+    _airflow_parsing_context_manager,
+)
 
 ROOT = Path(__file__).parents[2]
 
@@ -65,3 +68,36 @@ def test_an_invalid_file_is_an_import_error_that_airflow_shows(dag_folder: Path)
     assert bag.dags == {}
     (message,) = bag.import_errors.values()
     assert 'Unknown task "extractt". Did you mean "extract"?' in str(message)
+
+
+def test_a_factory_for_one_file_ignores_the_other_files(dag_folder: Path) -> None:
+    (dag_folder / "pipelines/broken.yaml").write_text("version: [", encoding="utf-8")
+    entry = documented_entry_file().replace('"pipelines/"', '"pipelines/orders.yaml"')
+    assert "orders.yaml" in entry
+    (dag_folder / "entry.py").write_text(entry, encoding="utf-8")
+    bag = load(dag_folder)
+    assert bag.import_errors == {}
+    assert list(bag.dags) == ["orders_pipeline"]
+
+
+def add_pipeline(dag_folder: Path, name: str) -> None:
+    text = (dag_folder / "pipelines/orders.yaml").read_text(encoding="utf-8")
+    text = text.replace("orders_pipeline", name)
+    (dag_folder / f"pipelines/{name}.yaml").write_text(text, encoding="utf-8")
+
+
+def test_running_a_task_loads_only_its_dag(dag_folder: Path) -> None:
+    add_pipeline(dag_folder, "other")
+    assert set(load(dag_folder).dags) == {"orders_pipeline", "other"}
+    (dag_folder / "pipelines/broken.yaml").write_text("version: [", encoding="utf-8")
+    # What Airflow does around loading the file to run a task.
+    with _airflow_parsing_context_manager(dag_id="other", task_id="extract"):
+        bag = load(dag_folder)
+    assert bag.import_errors == {}
+    assert list(bag.dags) == ["other"]
+
+
+def test_running_a_task_of_a_dag_from_elsewhere_loads_everything(dag_folder: Path) -> None:
+    add_pipeline(dag_folder, "other")
+    with _airflow_parsing_context_manager(dag_id="handwritten", task_id="extract"):
+        assert set(load(dag_folder).dags) == {"orders_pipeline", "other"}

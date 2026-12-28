@@ -43,6 +43,28 @@ class Compilation:
         return any(diagnostic.severity is Severity.ERROR for diagnostic in self.diagnostics)
 
 
+def find_pipeline(folder: Path, dag_id: str) -> CompiledPipeline | None:
+    """Compile the pipeline with a DAG ID, without parsing the files that never mention the ID.
+
+    Errors in other files are ignored. Return None if there is no single valid pipeline with the
+    ID among the files that mention it. Compile the whole folder then, to find out why.
+    """
+    files = [
+        file for file in discover_files([folder], DiagnosticCollector()) if _mentions(file, dag_id)
+    ]
+    for pipeline in compile_pipelines(files).pipelines:
+        if pipeline.model.dag_id == dag_id:
+            return pipeline
+    return None
+
+
+def _mentions(file: Path, dag_id: str) -> bool:
+    try:
+        return dag_id.encode() in file.read_bytes()
+    except OSError:
+        return False
+
+
 def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
     """Compile files and folders together, and report every independent problem in them.
 
