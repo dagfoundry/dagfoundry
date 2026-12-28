@@ -36,7 +36,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF303 | Invalid parameter value | `command: 42` | Use a value of the type that the [operation](operations.md#parameters) expects |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
 | DF305 | Unregistered callable | `callable: clean_ordrs` when the project registered `clean_orders` | Correct the name, or [register](operations.md#register-a-python-callable) the callable |
-| DF306 | Unsupported output reference | `{from: extract, output: records}` | Have the first task write to a shared table or file, and read it in the second |
+| DF306 | Unsupported output reference | `{from: extract, output: records}` where the operation has no such [input](schema.md#pass-an-output-to-another-task) | Have the first task write to a shared table or file, and read it in the second |
 
 To add a code, add it to `CODES` in `src/dagfoundry/core/diagnostics.py` and to the table above. A diagnostic with an unregistered code cannot be created. The tests fail if the source uses an unregistered code, or if this page and `CODES` disagree.
 

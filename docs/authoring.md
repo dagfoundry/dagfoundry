@@ -38,7 +38,7 @@ The trigger is 02:00 UTC. An explicit start date avoids a moving boundary. The `
 
 ### Pass data and reuse templates
 
-**Planned** for v0.3 and v0.5.
+**Planned** for v0.3. Passing data between container operations [already works](schema.md#pass-an-output-to-another-task).
 
 See [database ingestion](../examples/templates/database_ingestion.yaml) and its [customer and order instances](../examples/ingestion.yaml). Each instance supplies a source and target table. The template declares the steps once.
 
@@ -47,7 +47,7 @@ customer_ingestion   customers → extract → validate → load → dim_custome
 order_ingestion      orders    → extract → validate → load → fact_orders
 ```
 
-The table names are parameters, not additional tasks. Only the three middle steps become Airflow tasks. In this example, `database.extract@1` and `quality.validate@1` must both declare a named `records` output. The binding `{from: extract, output: records}` transfers a reference and adds a dependency. A contract mismatch should point to both the producer and the consumer.
+The table names are parameters, not additional tasks. Only the three middle steps become Airflow tasks. In this example, `database.extract@1` and `quality.validate@1` must both declare a named `records` output. The binding `{from: extract, output: records}` transfers a reference and adds a dependency.
 
 Proposed precedence from lowest to highest is project defaults, template defaults, pipeline values and the selected environment profile. Resolve required template arguments before applying overrides. Merge task mappings by ID and replace lists unless a field explicitly defines a different rule. An explicit empty list clears that list. A change in operation must not inherit incompatible fields from the previous operation. Recheck the final result against policy after all overrides.
 
@@ -102,20 +102,29 @@ def test_customer_schedule():
 
 ### Review the resolved configuration
 
-**Planned** for v0.2.
+`plan` compares two copies of the pipelines. `--base` takes files or folders, not a Git branch, so check out the old version in another folder first.
 
 ```console
-$ dagfoundry plan --base main
-~ machine_learning.transform          echo transform → echo transform_v2
-~ data_science.transform              echo transform → echo transform_v2
-~ artificial_intelligence.transform   echo transform → echo transform_v2
-
-Origin     example_dag_factory_default_config.yml:14
-Summary    3 modified DAGs, 3 modified tasks, 0 added or removed DAGs
-Review     3 downstream load tasks with unchanged configuration
+$ git worktree add ../base main
+$ dagfoundry plan --base ../base/pipelines pipelines
+~ DAG customer_pipeline (modified)
+    ~ task transform
+        parameters: {"command": "python transform.py"} -> {"command": "python transform_v2.py"}
+Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstream to review).
 ```
 
-The [interactive comparison](change-impact.html) shows the same edit and a narrower alternative. Compare resolved plans under the same profile and identify differences in compiler or dependency versions. A missing baseline must be reported explicitly. Never treat an unreadable baseline as an empty fleet.
+Add `--format markdown` for a pull request comment or `--format json` for tools. A base that is missing or has errors stops the command with exit code 1.
+
+Showing the line that introduced an inherited change is **planned**. The [interactive comparison](change-impact.html) demonstrates it.
+
+### Export Python files
+
+```console
+$ dagfoundry export pipelines --output dist
+Exported 1 pipeline to dist (manifest: dist/manifest.json).
+```
+
+This writes one DAG file per pipeline and a manifest with checksums, container images and runtime dependencies. Add `--require-digest` to fail unless every container image is pinned to a digest.
 
 ## Commands
 
@@ -123,13 +132,14 @@ The [interactive comparison](change-impact.html) shows the same edit and a narro
 | --- | --- |
 | `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
+| `dagfoundry plan --base ../base/pipelines pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
+| `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |
 
 These are planned.
 
 | Command | Expected result |
 | --- | --- |
 | `dagfoundry explain customer_pipeline` | Show effective settings and which layer set each field |
-| `dagfoundry plan --base main` | Compare resolved graphs, schedules, inputs and removals |
 | `dagfoundry graph customer_pipeline` | Render the task graph in Mermaid |
 | `dagfoundry test` | Run offline checks and project assertions |
 | `dagfoundry policy check` | Apply the selected team's rules |

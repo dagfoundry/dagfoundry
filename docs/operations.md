@@ -83,6 +83,8 @@ Validation checks how the import path is written. It does not import the module,
 
 Commands, SQL and the strings in `arguments` are Airflow templates. `{{ ds }}` is the day on which a scheduled run is due, in UTC. For a run at 01:00 in Paris that is the day before.
 
+`{{ ds }}` needs a logical date. A manual run can have none, and then the task fails with `'ds' is undefined`. Either give the run a date, such as `airflow dags trigger my_dag --logical-date 2026-01-01`, or use `{{ (dag_run.logical_date or dag_run.run_after) | ds }}`, which falls back to the day the run is due.
+
 Some mistakes cannot be found offline. These stop the DAG from loading, and Airflow shows the reason as an import error:
 
 - An SQL file that does not exist.

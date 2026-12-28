@@ -1,8 +1,8 @@
 # DagFoundry
 
-**A compiler for Apache Airflow pipelines.** Define a workflow in YAML, check it without Airflow, and load it as a DAG. Later versions will show which DAGs a change affects before you deploy it.
+**A compiler for Apache Airflow pipelines.** Define a workflow in YAML, check it without Airflow, see which DAGs a change affects, and load it as a DAG.
 
-**Status: before the first release.** Version 0.1 works from a source checkout: YAML files, offline validation, a test helper and DAGs for Airflow 3. Nothing has been published yet. Reviewing changes, templates and Python export are planned, as the [plan](docs/plan.md) describes. The file format can change between minor versions until 1.0.
+**Status: before the first release.** Version 0.1 works from a source checkout: YAML files, offline validation, change review, Python export, a test helper and DAGs for Airflow 3. Nothing has been published yet. Templates and policies are planned, as the [plan](docs/plan.md) describes. The file format can change between minor versions until 1.0.
 
 ## Quick start
 
