@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import PLAN_VERSION, render_plan
 from dagfoundry.core.diagnostics import Diagnostic
+from dagfoundry.registry.builtin import PYTHON_CALLABLE, SQL
+
+# Shown in place of the value of an environment variable, which can be a password.
+_HIDDEN = "(hidden)"
+_HIDDEN_CHANGED = "(hidden, changed)"
+_UNREADABLE = "unreadable"
+# Starts the name of a change in one of the container settings.
+_SETTING = "container_runtime."
 
 
 @dataclass(frozen=True)
@@ -199,6 +209,11 @@ def _load_side(paths: list[Path]) -> tuple[dict[str, dict[str, Any]], tuple[Diag
 
 
 def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[str, Any]]:
+    """Return the plan of each pipeline, with what its DAG takes from outside the pipeline file.
+
+    That is the content of SQL files, the import paths of callables, the outputs that the catalog
+    declares and the container settings. A saved plan holds the model only, so it has none of them.
+    """
     items = list(pipelines)
     raw = json.loads(render_plan(p.model for p in items))
     by_dag_id = {p.model.dag_id: p for p in items}
@@ -206,19 +221,56 @@ def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[s
     for entry in raw["pipelines"]:
         dag_id = str(entry["dag_id"])
         compiled = by_dag_id[dag_id]
-        container_image = (
-            compiled.container_runtime.get("image")
-            if compiled.container_runtime is not None
-            else None
-        )
-        if container_image is not None:
-            entry["container_image"] = container_image
-        container_ops = {
-            f"{op.id}@{op.version}" for op in compiled.operations if op.kind == "container"
-        }
+        container_ops = {op.reference: op for op in compiled.operations if op.kind == "container"}
+        uses_container = False
+        for task in entry["tasks"]:
+            reference = _reference(task)
+            if reference in container_ops:
+                uses_container = True
+                outputs = container_ops[reference].output_ports
+                task["expected_outputs"] = [port.name for port in outputs]
+            elif reference == SQL.reference:
+                query = task["parameters"]["query"]
+                # The Airflow adapter reads a file by the same rule, from the same folder.
+                if query.endswith(".sql"):
+                    task["files"] = {"query": _file_fingerprint(compiled.file.parent / query)}
+            elif reference == PYTHON_CALLABLE.reference:
+                name = task["parameters"]["callable"]
+                task["callable_path"] = compiled.callables.import_path(name)
+        # A pipeline without container tasks does not use the container settings.
+        if uses_container and compiled.container_runtime is not None:
+            runtime = _plain(dict(compiled.container_runtime))
+            image = runtime.pop("image", None)
+            if image is not None:
+                entry["container_image"] = image
+            entry["container_runtime"] = runtime
         entry["_container_ops"] = sorted(container_ops)
         docs[dag_id] = entry
     return docs
+
+
+def _reference(task: Mapping[str, Any]) -> str:
+    return f"{task.get('operation')}@{task.get('operation_version')}"
+
+
+def _file_fingerprint(file: Path) -> str:
+    """Hash a file as the Airflow adapter reads it, so that line endings make no difference."""
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return _UNREADABLE
+    return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+
+def _plain(value: object) -> Any:
+    """Copy a value from a project file with each date as text, so that JSON can hold it."""
+    if isinstance(value, dict):
+        return {name: _plain(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
 
 
 _PIPELINE_FIELDS = (
@@ -228,7 +280,6 @@ _PIPELINE_FIELDS = (
     "catchup",
     "owner",
     "tags",
-    "container_image",
 )
 _TASK_FIELDS = (
     "operation",
@@ -237,6 +288,8 @@ _TASK_FIELDS = (
     "bindings",
     "dependencies",
     "retries",
+    "callable_path",
+    "expected_outputs",
 )
 
 
@@ -251,6 +304,8 @@ def _diff_single_dag(
         after = proposed.get(field_name)
         if not _strict_equal(before, after):
             pipeline_changes.append(FieldChange(field_name, before, after))
+    runtime_changes = _runtime_changes(base, proposed)
+    pipeline_changes.extend(runtime_changes)
 
     base_tasks = {str(t["task_id"]): t for t in base.get("tasks", ())}
     proposed_tasks = {str(t["task_id"]): t for t in proposed.get("tasks", ())}
@@ -258,10 +313,8 @@ def _diff_single_dag(
     added_tasks = tuple(sorted(set(proposed_tasks) - set(base_tasks)))
     removed_tasks = tuple(sorted(set(base_tasks) - set(proposed_tasks)))
 
-    base_image = base.get("container_image")
-    proposed_image = proposed.get("container_image")
-    image_changed = not _strict_equal(base_image, proposed_image)
     proposed_container_ops = set(proposed.get("_container_ops", ()))
+    task_runtime_changes = _fold_settings(runtime_changes)
 
     modified_tasks: list[TaskChange] = []
     for task_id in sorted(set(base_tasks) & set(proposed_tasks)):
@@ -273,9 +326,10 @@ def _diff_single_dag(
             after = p_task.get(field_name)
             if not _strict_equal(before, after):
                 changes.append(FieldChange(field_name, before, after))
-        op_ref = f"{p_task.get('operation')}@{p_task.get('operation_version')}"
-        if image_changed and op_ref in proposed_container_ops:
-            changes.append(FieldChange("container_image", base_image, proposed_image))
+        changes.extend(_file_changes(b_task, p_task))
+        # Every container task runs with the container settings, so a change there changes it.
+        if _reference(p_task) in proposed_container_ops:
+            changes.extend(task_runtime_changes)
         if changes:
             modified_tasks.append(TaskChange(task_id=task_id, changes=tuple(changes)))
 
@@ -290,6 +344,82 @@ def _diff_single_dag(
         modified_tasks=tuple(modified_tasks),
         downstream_review=downstream_review,
     )
+
+
+def _runtime_changes(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> list[FieldChange]:
+    """Compare the container settings of two revisions of a pipeline, one change per setting."""
+    changes: list[FieldChange] = []
+    before, after = base.get("container_image"), proposed.get("container_image")
+    if not _strict_equal(before, after):
+        changes.append(FieldChange("container_image", before, after))
+    before_runtime = base.get("container_runtime") or {}
+    after_runtime = proposed.get("container_runtime") or {}
+    for name in sorted(before_runtime.keys() | after_runtime.keys()):
+        before, after = before_runtime.get(name), after_runtime.get(name)
+        field = f"{_SETTING}{name}"
+        if name != "environment_vars":
+            if not _strict_equal(before, after):
+                changes.append(FieldChange(field, before, after))
+        elif isinstance(before, dict | None) and isinstance(after, dict | None):
+            before_vars, after_vars = before or {}, after or {}
+            for variable in sorted(before_vars.keys() | after_vars.keys()):
+                changes.extend(
+                    _hidden_change(
+                        f"{field}.{variable}", before_vars.get(variable), after_vars.get(variable)
+                    )
+                )
+        else:
+            changes.extend(_hidden_change(field, before, after))
+    return changes
+
+
+def _fold_settings(changes: list[FieldChange]) -> list[FieldChange]:
+    """Fold the changed container settings into one change, which each container task repeats.
+
+    The pipeline lists them one by one. Repeating that list on every task would bury the rest.
+    """
+    settings = [change for change in changes if change.field.startswith(_SETTING)]
+    folded = [change for change in changes if not change.field.startswith(_SETTING)]
+    if settings:
+        folded.append(
+            FieldChange(
+                "container_runtime",
+                {change.field.removeprefix(_SETTING): change.before for change in settings},
+                {change.field.removeprefix(_SETTING): change.after for change in settings},
+            )
+        )
+    return folded
+
+
+def _hidden_change(field: str, before: object, after: object) -> Iterator[FieldChange]:
+    """Report that a value changed without showing it, or anything computed from it."""
+    if _strict_equal(before, after):
+        return
+    if before is None:
+        yield FieldChange(field, None, _HIDDEN)
+    elif after is None:
+        yield FieldChange(field, _HIDDEN, None)
+    else:
+        yield FieldChange(field, _HIDDEN, _HIDDEN_CHANGED)
+
+
+def _file_changes(
+    base_task: Mapping[str, Any], proposed_task: Mapping[str, Any]
+) -> Iterator[FieldChange]:
+    """Report each file of a task whose content changed, by the parameter that names the file."""
+    before_files = base_task.get("files") or {}
+    after_files = proposed_task.get("files") or {}
+    for parameter in sorted(before_files.keys() | after_files.keys()):
+        before, after = before_files.get(parameter), after_files.get(parameter)
+        if before != after:
+            yield FieldChange(f"{parameter}_file", _short(before), _short(after))
+
+
+def _short(fingerprint: str | None) -> str | None:
+    """Shorten a hash for a report. The comparison has already used all of it."""
+    if fingerprint is None or not fingerprint.startswith("sha256:"):
+        return fingerprint
+    return fingerprint[: len("sha256:") + 12]
 
 
 def _compute_downstream_review(

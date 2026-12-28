@@ -378,3 +378,160 @@ def test_plan_cli_outputs_markdown_json_and_fails_on_invalid_input(tmp_path: Pat
         text=True,
     )
     assert bad_run.returncode == 1
+
+
+def _write_builtin_dir(
+    folder: Path,
+    *,
+    sql: str | bytes = "SELECT id FROM customers WHERE active;\n",
+    callable_path: str = "jobs.tasks:clean",
+) -> Path:
+    (folder / "sql").mkdir(parents=True, exist_ok=True)
+    if isinstance(sql, str):
+        sql = sql.encode("utf-8")
+    (folder / "sql" / "extract.sql").write_bytes(sql)
+    (folder / "dagfoundry.yaml").write_text(
+        f"version: 1\ncallables:\n  clean: {callable_path}\n", encoding="utf-8"
+    )
+    (folder / "customers.yaml").write_text(
+        """version: 1
+pipeline:
+  name: customers
+  schedule: "@daily"
+  start_date: "2026-01-01"
+tasks:
+  extract:
+    uses: sql.execute@1
+    with:
+      connection: warehouse
+      query: sql/extract.sql
+  clean:
+    uses: python.call@1
+    with:
+      callable: clean
+    needs: [extract]
+  publish:
+    uses: shell.run@1
+    with:
+      command: python publish.py
+    needs: [clean]
+""",
+        encoding="utf-8",
+    )
+    return folder
+
+
+def _task_changes(base: Path, proposed: Path) -> dict[str, list[tuple[str, Any, Any]]]:
+    """Return the changes of each modified task of the only modified DAG."""
+    comparison = compare_paths([base], [proposed])
+    assert not comparison.has_errors and comparison.diff is not None
+    (dag,) = comparison.diff.modified_dags
+    return {
+        task.task_id: [(c.field, c.before, c.after) for c in task.changes]
+        for task in dag.modified_tasks
+    }
+
+
+def test_a_change_in_an_sql_file_is_a_change_of_its_task(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base")
+    proposed = _write_builtin_dir(tmp_path / "proposed", sql="DELETE FROM customers;\n")
+
+    comparison = compare_paths([base], [proposed])
+    assert comparison.diff is not None
+    (dag,) = comparison.diff.modified_dags
+    (task,) = dag.modified_tasks
+    (change,) = task.changes
+    assert (task.task_id, change.field) == ("extract", "query_file")
+    assert change.before != change.after
+    # A short hash, because nobody reads 64 digits in a report.
+    assert all(len(value) == len("sha256:") + 12 for value in (change.before, change.after))
+    assert [review.task_id for review in dag.downstream_review] == ["clean", "publish"]
+
+
+def test_line_endings_of_an_sql_file_are_not_a_change(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base", sql=b"SELECT 1\nFROM t;\n")
+    proposed = _write_builtin_dir(tmp_path / "proposed", sql=b"SELECT 1\r\nFROM t;\r\n")
+
+    comparison = compare_paths([base], [proposed])
+    assert comparison.diff is not None
+    assert not comparison.diff.has_changes
+
+
+def test_an_sql_file_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base")
+    proposed = _write_builtin_dir(tmp_path / "proposed")
+    (proposed / "sql" / "extract.sql").unlink()
+
+    (change,) = _task_changes(base, proposed)["extract"]
+    assert (change[0], change[2]) == ("query_file", "unreadable")
+
+
+def test_a_new_import_path_of_a_callable_is_a_change_of_its_task(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base")
+    proposed = _write_builtin_dir(tmp_path / "proposed", callable_path="jobs.other:drop_everything")
+
+    assert _task_changes(base, proposed) == {
+        "clean": [("callable_path", "jobs.tasks:clean", "jobs.other:drop_everything")]
+    }
+
+
+def test_container_settings_are_compared_and_environment_values_stay_hidden(
+    tmp_path: Path,
+) -> None:
+    img = "ghcr.io/dagfoundry/dagfoundry-container@sha256:" + "a" * 64
+    base = _write_etl_dir(tmp_path / "base", image=img, extra_dag=True)
+    proposed = _write_etl_dir(tmp_path / "proposed", image=img, extra_dag=True)
+    for folder, environment, release, variables in (
+        (base, "pilot", "2026-12-01", "{DB_URL: db://user:old-secret@host, REMOVED: x}"),
+        (proposed, "production", "2026-12-02", "{DB_URL: db://user:new-secret@host, ADDED: y}"),
+    ):
+        project = folder / "dagfoundry.yaml"
+        text = project.read_text(encoding="utf-8")
+        # The release has no quotes, so YAML reads a date, which JSON cannot hold.
+        text = text.replace("environment: prod", f"environment: {environment}")
+        text = text.replace("release: rel-1", f"release: {release}")
+        project.write_text(f"{text}  environment_vars: {variables}\n", encoding="utf-8")
+
+    comparison = compare_paths([base], [proposed])
+    assert not comparison.has_errors and comparison.diff is not None
+    # The other pipeline of the project has no container task, so the settings do not change it.
+    assert comparison.diff.unchanged_dags == ("orders",)
+    (dag,) = comparison.diff.modified_dags
+    expected = [
+        ("container_runtime.environment", "pilot", "production"),
+        ("container_runtime.environment_vars.ADDED", None, "(hidden)"),
+        ("container_runtime.environment_vars.DB_URL", "(hidden)", "(hidden, changed)"),
+        ("container_runtime.environment_vars.REMOVED", "(hidden)", None),
+        ("container_runtime.release", "2026-12-01", "2026-12-02"),
+    ]
+    assert [(c.field, c.before, c.after) for c in dag.pipeline_changes] == expected
+    # Each container task runs with these settings, and shows them folded into one change.
+    prefix = "container_runtime."
+    folded = (
+        "container_runtime",
+        {field.removeprefix(prefix): before for field, before, _ in expected},
+        {field.removeprefix(prefix): after for field, _, after in expected},
+    )
+    assert _task_changes(base, proposed) == {
+        task_id: [folded] for task_id in ("extract", "load", "validate")
+    }
+
+    for report in (render_diff_text, render_diff_markdown, render_diff_json):
+        assert "secret" not in report(comparison.diff)
+
+
+def test_a_change_in_the_outputs_of_a_catalog_operation_is_a_change_of_its_tasks(
+    tmp_path: Path,
+) -> None:
+    img = "ghcr.io/dagfoundry/dagfoundry-container@sha256:" + "a" * 64
+    base = _write_etl_dir(tmp_path / "base", image=img)
+    proposed = _write_etl_dir(tmp_path / "proposed", image=img)
+    catalog = json.loads(json.dumps(SAMPLE_CATALOG))
+    outputs = catalog["operations"]["warehouse.load@1"]["outputs"]
+    outputs["properties"] = {"report": outputs["properties"]["receipt"]}
+    outputs["required"] = ["report"]
+    (proposed / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+
+    assert _task_changes(base, proposed) == {
+        "load": [("expected_outputs", ["receipt"], ["report"])]
+    }

@@ -119,6 +119,17 @@ Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstre
 
 Add `--format markdown` for a pull request comment or `--format json` for tools. A base that is missing or has errors stops the command with exit code 1.
 
+`plan` also compares what a DAG takes from outside its pipeline file.
+
+| Outside the pipeline file | Reported as |
+| --- | --- |
+| The content of a `.sql` file that `query` names | `query_file` on the task, with a short hash of each version |
+| The import path of a callable in `dagfoundry.yaml` | `callable_path` on the task |
+| The outputs that a catalog declares for a container operation | `expected_outputs` on the task |
+| The `container_runtime` settings in `dagfoundry.yaml` | `container_image` and `container_runtime.<setting>` on the pipeline, and one `container_runtime` change on each container task |
+
+For an environment variable under `container_runtime`, the report says that it changed and never shows the value. Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
+
 Showing the line that introduced an inherited change is **planned**. The [interactive comparison](change-impact.html) demonstrates it.
 
 ### Export Python files
