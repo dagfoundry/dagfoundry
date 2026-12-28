@@ -119,6 +119,17 @@ Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstre
 
 Add `--format markdown` for a pull request comment or `--format json` for tools. A base that is missing or has errors stops the command with exit code 1.
 
+`plan` also compares what a DAG takes from outside its pipeline file.
+
+| Outside the pipeline file | Reported as |
+| --- | --- |
+| The content of a `.sql` file that `query` names | `query_file` on the task, with a short hash of each version |
+| The import path of a callable in `dagfoundry.yaml` | `callable_path` on the task |
+| The outputs that a catalog declares for a container operation | `expected_outputs` on the task |
+| The `container_runtime` settings in `dagfoundry.yaml` | `container_image` and `container_runtime.<setting>` on the pipeline, and one `container_runtime` change on each container task |
+
+For an environment variable under `container_runtime`, the report says that it changed and never shows the value. Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
+
 Showing the line that introduced an inherited change is **planned**. The [interactive comparison](change-impact.html) demonstrates it.
 
 ### Export Python files
@@ -129,6 +140,20 @@ Exported 1 pipeline to dist (manifest: dist/manifest.json).
 ```
 
 This writes one DAG file per pipeline and a manifest with checksums, container images and runtime dependencies. Add `--require-digest` to fail unless every container image is pinned to a digest.
+
+An exported file gives the same DAG as `DAGFactory` builds from the same pipeline file. To load it, Airflow needs only the packages that the manifest lists under `runtime_dependencies`. The file still needs these parts of your project.
+
+| What a task uses | Where the exported file gets it |
+| --- | --- |
+| A shell command | The command runs in the folder of the pipeline file. The exported file finds that folder by the path from its own folder, such as `../pipelines`. Deploy the two folders at the same places relative to each other. The manifest gives the path as `pipeline_folder` |
+| A `.sql` file | The exported file holds a copy of the query. Export again after you change the `.sql` file |
+| A callable | The exported file imports it, so Airflow must be able to import its module |
+
+If the folder of the pipeline file is missing where Airflow runs, the DAG still loads, and each shell task fails with an error that names the folder.
+
+Like `DAGFactory`, an exported file refuses an argument that a callable does not accept, and Airflow shows the same message as an import error of the file. Without this check, Airflow leaves the argument out and runs the task.
+
+Each file names the hash of the plan of its own pipeline, and the manifest gives the same hash as `plan_sha256` of the pipeline. A change in one pipeline therefore changes its own file and the manifest only. The files do not depend on the machine or on the folder you run the command from.
 
 ## Commands
 
