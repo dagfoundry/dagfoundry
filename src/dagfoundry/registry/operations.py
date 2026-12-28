@@ -249,7 +249,7 @@ def _value_problems(
             for name in value:
                 if name in parameter.reserved:
                     yield ParameterProblem(ParameterProblemKind.RESERVED_ARGUMENT, (*path, name))
-            yield from _json_problems(value, path)
+            yield from json_problems(value, path)
         else:
             yield _wrong_type(path, parameter.type.value, type_name(value))
     elif not isinstance(value, str):
@@ -274,9 +274,10 @@ def _value_problems(
         )
 
 
-def _json_problems(
-    value: object, path: tuple[str | int, ...], parents: tuple[int, ...] = ()
+def json_problems(
+    value: object, path: tuple[str | int, ...] = (), parents: tuple[int, ...] = ()
 ) -> Iterator[ParameterProblem]:
+    """Find what a JSON file could not hold in a value."""
     if isinstance(value, (dict, list)):
         # A YAML alias can put a mapping or list inside itself.
         if id(value) in parents:
@@ -286,12 +287,12 @@ def _json_problems(
     if isinstance(value, dict):
         for key, item in value.items():
             if isinstance(key, str):
-                yield from _json_problems(item, (*path, key), parents)
+                yield from json_problems(item, (*path, key), parents)
             else:
                 yield _wrong_key(path, key)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            yield from _json_problems(item, (*path, index), parents)
+            yield from json_problems(item, (*path, index), parents)
     elif isinstance(value, float):
         if not math.isfinite(value):
             yield _wrong_type(path, "JSON value", "number that is not finite")

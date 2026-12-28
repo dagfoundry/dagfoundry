@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,7 +20,7 @@ from airflow.serialization.serialized_objects import DagSerialization
 from dagfoundry.airflow.builder import build_dag
 from dagfoundry.compiler.freeze import build_model
 from dagfoundry.core.diagnostics import DiagnosticCollector
-from dagfoundry.core.models import OutputRef, PipelineSpec, TaskSpec, freeze_mapping
+from dagfoundry.core.models import OutputRef, ParamSpec, PipelineSpec, TaskSpec, freeze_mapping
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import EMPTY, PYTHON_CALLABLE, SHELL, SQL
 from dagfoundry.registry.operations import CallableRegistry, Operation
@@ -53,6 +53,9 @@ print(json.dumps({
     "catchup": dag.catchup,
     "retries": {task.task_id: task.retries for task in dag.tasks},
     "owner": dag.owner,
+    "max_active_runs": dag.max_active_runs,
+    "max_active_tasks": dag.max_active_tasks,
+    "is_paused_upon_creation": dag.is_paused_upon_creation,
 }))
 """
 
@@ -205,6 +208,9 @@ def test_only_what_the_file_leaves_open_depends_on_the_installation() -> None:
         "AIRFLOW__CORE__DEFAULT_TIMEZONE": "Asia/Tokyo",
         "AIRFLOW__CORE__DEFAULT_TASK_RETRIES": "5",
         "AIRFLOW__OPERATORS__DEFAULT_OWNER": "platform",
+        "AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG": "3",
+        "AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG": "4",
+        "AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION": "False",
     }
     result = subprocess.run(
         [sys.executable, "-c", DESCRIBE_DAG],
@@ -221,6 +227,9 @@ def test_only_what_the_file_leaves_open_depends_on_the_installation() -> None:
         "catchup": False,
         "retries": {"chosen": 0, "left_to_airflow": 5},
         "owner": "platform",
+        "max_active_runs": 16,
+        "max_active_tasks": 16,
+        "is_paused_upon_creation": True,
     }
 
 
@@ -237,3 +246,64 @@ def test_two_builds_have_the_same_structure() -> None:
         DagSerialization.to_dict(build_dag(pipeline, callables, Path())) for _ in range(2)
     )
     assert first == second
+
+
+def test_the_settings_of_the_pipeline_reach_the_dag() -> None:
+    dag: Any = build(
+        replace(
+            ORDERS,
+            timezone="Europe/Paris",
+            description="Loads the orders.",
+            doc_md="# Orders",
+            end_date=date(2026, 1, 3),
+            max_active_runs=2,
+            max_active_tasks=5,
+            dagrun_timeout=timedelta(hours=1),
+            is_paused_upon_creation=False,
+        )
+    )
+    assert (dag.description, dag.doc_md) == ("Loads the orders.", "# Orders")
+    assert (dag.max_active_runs, dag.max_active_tasks) == (2, 5)
+    assert dag.dagrun_timeout == timedelta(hours=1)
+    assert dag.is_paused_upon_creation is False
+    # The end date is a midnight, so the run of 02:00 on that day does not start.
+    assert dag.end_date == datetime(2026, 1, 2, 23, tzinfo=UTC)
+    assert first_runs(dag, "Europe/Paris", 5) == [
+        "2026-01-01T02:00:00+01:00",
+        "2026-01-02T02:00:00+01:00",
+    ]
+
+
+def test_notes_that_end_like_a_file_name_stay_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "orders.md").write_text("wrong", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    dag: Any = build(replace(ORDERS, doc_md="orders.md"))
+    assert dag.doc_md.strip() == "orders.md"
+
+
+def test_airflow_stores_the_params_for_its_trigger_form() -> None:
+    params: dict[str, dict[str, object]] = {
+        "size": {"type": "integer", "minimum": 1, "maximum": 9, "default": 5},
+        "region": {"type": "string", "enum": ["eu", "us"], "default": None, "description": "x"},
+        "day": {"type": "string"},
+    }
+    specs = tuple(ParamSpec(name, freeze_mapping(fields)) for name, fields in params.items())
+    dag: Any = build(replace(ORDERS, schedule=None, params=specs))
+    found: Any = DagSerialization.from_dict(DagSerialization.to_dict(dag)).params
+    assert list(found) == ["size", "region", "day"]
+    assert {name: found.get_param(name).schema for name in params} == {
+        "size": {"type": "integer", "minimum": 1, "maximum": 9},
+        "region": {"type": ["null", "string"], "enum": ["eu", "us", None]},
+        "day": {"type": "string"},
+    }
+    assert (found["size"], found["region"]) == (5, None)
+    assert found.get_param("region").description == "x"
+    # The form asks for a param that has no value and does not allow null.
+    assert not dag.params.get_param("day").has_value
+
+
+def test_the_continuous_preset() -> None:
+    dag: Any = build(replace(ORDERS, schedule="@continuous", max_active_runs=1))
+    assert type(dag.timetable).__name__ == "ContinuousTimetable"

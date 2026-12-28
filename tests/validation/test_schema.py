@@ -11,6 +11,7 @@ from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.validation.schema import (
     TRIGGER_RULES,
     CheckedFile,
+    ParamSettings,
     PipelineFile,
     PipelineSettings,
     ProjectFile,
@@ -61,6 +62,14 @@ def in_pipeline(field: str) -> str:
     return "\n".join(["version: 1", "pipeline:", *lines, TASKS])
 
 
+def in_param(fields: str, schedule: str = "null") -> str:
+    """Write a valid file with one param, whose fields are on line 7."""
+    return (
+        f"version: 1\npipeline:\n  name: a\n  schedule: {schedule}\n  start_date: 2026-01-01\n"
+        f"  params:\n    p: {{{fields}}}\n{TASKS}"
+    )
+
+
 def in_task(field: str) -> str:
     """Write a valid file with one more field in a task, on line 6."""
     return f"version: 1\n{PIPELINE}tasks:\n  t:\n    uses: empty.run@1\n    {field}\n"
@@ -90,7 +99,7 @@ def test_optional_fields_have_the_documented_defaults(tmp_path: Path) -> None:
 def test_the_docs_list_every_field() -> None:
     page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
     documented = re.findall(r"^\| `(\w+)` \| .* \| (Yes|No) \|", page, flags=re.MULTILINE)
-    models = (PipelineFile, PipelineSettings, TaskSettings, ProjectFile)
+    models = (PipelineFile, PipelineSettings, ParamSettings, TaskSettings, ProjectFile)
     assert documented == [
         (name, "Yes" if field.is_required() else "No")
         for model in models
@@ -151,6 +160,23 @@ def test_a_misspelled_field_has_a_location_and_a_suggestion(tmp_path: Path) -> N
         ("owner: null", "Expected a string, found null.", "or remove the field"),
         ("tags: sales", "Expected a list, found a string.", "Write [sales]."),
         ("tags: [a, 1]", "Expected a string, found an integer.", "Put quotes around it."),
+        ("description: 5", "Expected a string, found an integer.", "Put quotes around it."),
+        ("doc_md:", "Expected a string, found null.", "or remove the field"),
+        ("end_date: soon", '"soon" is not a date.', 'Write it like "2026-01-31".'),
+        ("end_date:", "Expected a date, found null.", "or remove the field"),
+        (
+            "end_date: 2025-12-31",
+            "The end date 2025-12-31 is before the start date 2026-01-01.",
+            "Use a later date.",
+        ),
+        ("max_active_runs: 0", "Expected 1 or more, found 0.", None),
+        ("max_active_runs:", "Expected an integer, found null.", "or remove the field"),
+        ("max_active_tasks: 2.5", "Expected an integer, found a number.", None),
+        ("dagrun_timeout: 0m", "A timeout must be longer than zero.", "Use at least 1s."),
+        ("dagrun_timeout: 60", "Expected a duration, found an integer.", 'Write "60s"'),
+        ('is_paused_upon_creation: "no"', "Expected a boolean, found a string.", "Write true"),
+        ("params: [a]", "Expected a mapping, found a list.", None),
+        ("params: {a b: {type: string}}", '"a b" is not a valid param name.', "Use up to 250"),
         (f"tags: [{'t' * 101}]", "The tag is longer than 100 characters.", "Shorten it."),
     ],
 )
@@ -386,3 +412,144 @@ def test_the_docs_list_every_trigger_rule() -> None:
     page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
     (sentence,) = re.findall(r"^`trigger_rule` is one of (.*?)\. ", page, flags=re.MULTILINE)
     assert tuple(re.findall(r"`(\w+)`", sentence)) == TRIGGER_RULES
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "type: string, default: ''",
+        "type: string, enum: [eu, us], default: us, description: Where.",
+        "type: integer, minimum: 1, maximum: 5, default: 5",
+        "type: number, minimum: 0.5, default: 1",
+        "type: number, enum: [1, 2.5], default: 2.5",
+        "type: boolean, default: false",
+        "type: array, default: [a, {b: 1}]",
+        "type: object, default: {a: [1, null]}",
+        # The value is optional.
+        "type: integer, enum: [1, 2], minimum: 1, default: null",
+    ],
+)
+def test_these_params_are_valid_with_a_schedule(tmp_path: Path, fields: str) -> None:
+    content_of(tmp_path, in_param(fields, schedule="'@daily'"))
+
+
+@pytest.mark.parametrize(
+    ("fields", "code", "message", "suggestion"),
+    [
+        ("default: 1", "DF007", 'Missing field "type".', None),
+        ("type: string, defualt: a", "DF006", 'Unknown field "defualt".', '"default"?'),
+        ("type: int", "DF008", 'Unknown param type "int".', 'Did you mean "integer"?'),
+        ("type: xyz", "DF008", 'Unknown param type "xyz".', '"array" or "object".'),
+        ("type: strin", "DF008", 'Unknown param type "strin".', 'Did you mean "string"?'),
+        ("type: string, default: 5", "DF008", "Expected a string, found an integer.", "quotes"),
+        (
+            "type: string, default: 2026-01-01",
+            "DF008",
+            "Expected a string, found a date.",
+            "quotes",
+        ),
+        ("type: integer, default: 5.0", "DF008", "Expected an integer, found a number.", None),
+        ("type: integer, default: true", "DF008", "Expected an integer, found a boolean.", None),
+        ("type: number, default: .nan", "DF008", "number that is not finite.", None),
+        (
+            "type: object, default: {a: [2026-01-01]}",
+            "DF008",
+            "Expected a JSON value, found a date at ['a'][0].",
+            None,
+        ),
+        ("type: string, enum: []", "DF008", "The list is empty.", "Add a value"),
+        ("type: string, enum: [a, 1]", "DF008", "Expected a string, found an integer.", "quotes"),
+        ("type: boolean, enum: [true]", "DF008", "cannot have a list of allowed", "Remove"),
+        (
+            "type: string, enum: [eu, us], default: uk",
+            "DF008",
+            'The default "uk" is not in "enum".',
+            'Use "eu" or "us".',
+        ),
+        ("type: string, minimum: 1", "DF008", 'type "string" cannot have a minimum.', "Remove"),
+        ("type: integer, minimum: 1.5", "DF008", "Expected an integer, found a number.", None),
+        ("type: integer, maximum: ", "DF008", "Expected a number, found null.", "or remove"),
+        (
+            "type: integer, minimum: 5, maximum: 1",
+            "DF008",
+            "The maximum 1 is below the minimum 5.",
+            None,
+        ),
+        (
+            "type: integer, minimum: 5, default: 4",
+            "DF008",
+            "The default 4 is below the minimum 5.",
+            None,
+        ),
+        (
+            "type: number, maximum: 5, default: 5.5",
+            "DF008",
+            "The default 5.5 is above the maximum 5.",
+            None,
+        ),
+    ],
+)
+def test_an_invalid_param_is_explained(
+    tmp_path: Path, fields: str, code: str, message: str, suggestion: str | None
+) -> None:
+    found = the_problem(tmp_path, in_param(fields))
+    assert found[:2] == (code, 7)
+    assert message in found[2]
+    if suggestion is not None:
+        assert found[3] is not None and suggestion in found[3]
+
+
+def test_a_param_without_a_default_needs_a_person(tmp_path: Path) -> None:
+    content_of(tmp_path, in_param("type: string"))
+    checked, (diagnostic,) = check(tmp_path, in_param("type: string", schedule="'@daily'"))
+    assert checked is not None and checked.content is None
+    assert (diagnostic.code, diagnostic.location.line) == ("DF008", 7)
+    assert diagnostic.path == ("pipeline", "params", "p")
+    assert diagnostic.message == 'Param "p" has no default, and the pipeline has a schedule.'
+
+
+@pytest.mark.parametrize("schedule", ["5", "'@dialy'"])
+def test_a_wrong_schedule_says_nothing_about_the_params(tmp_path: Path, schedule: str) -> None:
+    _, (diagnostic,) = check(tmp_path, in_param("type: string", schedule=schedule))
+    assert diagnostic.path == ("pipeline", "schedule")
+
+
+def test_the_continuous_schedule_allows_one_active_run(tmp_path: Path) -> None:
+    def content(runs: str) -> str:
+        return in_pipeline("schedule: '@continuous'").replace("  name: a", f"  name: a{runs}")
+
+    content_of(tmp_path, content(""))
+    content_of(tmp_path, content("\n  max_active_runs: 1"))
+    _, (diagnostic,) = check(tmp_path, content("\n  max_active_runs: 2"))
+    assert diagnostic.path == ("pipeline", "max_active_runs")
+    assert diagnostic.message == 'The schedule "@continuous" allows one active run, found 2.'
+
+
+def documented_examples() -> list[tuple[str, str]]:
+    """Return the part of the schema and the text of each example in the tables of fields."""
+    page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
+    examples = []
+    for section in ("Pipeline", "Params", "Tasks"):
+        text = re.split(rf"^##+ {section}$", page, flags=re.MULTILINE)[1]
+        table = re.split(r"^##", text, flags=re.MULTILINE)[0]
+        rows = re.findall(
+            r"^\| `(\w+)` \| [^|]+ \| (?:Yes|No) \|[^|]*\| `([^|]+)` \|", table, flags=re.MULTILINE
+        )
+        examples += [(section, f"{name}: {example}") for name, example in rows]
+    return examples
+
+
+def test_every_documented_example_is_valid(tmp_path: Path) -> None:
+    examples = documented_examples()
+    fields = [len(field_names(model)) for model in (PipelineSettings, ParamSettings, TaskSettings)]
+    assert len(examples) == sum(fields)
+    for section, field in examples:
+        if section == "Pipeline":
+            content = in_pipeline(field)
+        elif section == "Params":
+            content = in_param(field if field.startswith("type:") else f"type: integer, {field}")
+        elif field.startswith("uses:"):
+            content = in_task(field).replace("    uses: empty.run@1\n", "")
+        else:
+            content = in_task(field)
+        content_of(tmp_path, content)

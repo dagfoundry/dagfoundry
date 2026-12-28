@@ -1,0 +1,26 @@
+# expect: DF008 15:16 pipeline.description
+# expect: DF008 16:11 pipeline.doc_md
+# expect: DF008 17:13 pipeline.end_date
+# expect: DF008 18:20 pipeline.max_active_runs
+# expect: DF008 19:21 pipeline.max_active_tasks
+# expect: DF008 20:19 pipeline.dagrun_timeout
+# expect: DF008 21:28 pipeline.is_paused_upon_creation
+# expect: DF008 23:36 pipeline.params.size.default
+# expect: DF008 24:20 pipeline.params.region.type
+version: 1
+pipeline:
+  name: bad_pipeline_settings
+  schedule: null
+  start_date: "2026-01-01"
+  description: 1
+  doc_md: [a]
+  end_date: 2025-01-01
+  max_active_runs: 0
+  max_active_tasks: many
+  dagrun_timeout: 0s
+  is_paused_upon_creation: 1
+  params:
+    size: {type: integer, default: "5"}
+    region: {type: text}
+tasks:
+  t: {uses: empty.run@1}

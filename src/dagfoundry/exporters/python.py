@@ -13,7 +13,7 @@ import os
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any
@@ -229,7 +229,7 @@ def render_python_dag(
     ordered_tasks = _ordered_tasks(pipeline.tasks)
     has_shell_task = any(_reference(task) == SHELL.reference for task in ordered_tasks)
 
-    has_duration = any(
+    has_duration = pipeline.dagrun_timeout is not None or any(
         isinstance(value, timedelta) for task in ordered_tasks for value in task.settings.values()
     )
 
@@ -239,7 +239,7 @@ def render_python_dag(
         f"from datetime import datetime, time{', timedelta' if has_duration else ''}",
         "from zoneinfo import ZoneInfo",
     ]
-    airflow_imports: set[str] = {"DAG"}
+    airflow_imports: set[str] = {"DAG", *(["Param"] if pipeline.params else [])}
     provider_imports: list[str] = []
     plugin_imports: list[str] = []
     callable_imports: list[str] = []
@@ -383,21 +383,17 @@ def render_python_dag(
         lines.extend(["", "", *check.rstrip("\n").split("\n"), ""])
 
     lines.append("")
-    start_date = pipeline.start_date
     default_args_repr = repr({} if pipeline.owner is None else {"owner": pipeline.owner})
     lines.extend(
         [
             "with DAG(",
             f"    dag_id={pipeline.dag_id!r},",
             f"    schedule={schedule_expr},",
-            (
-                f"    start_date=datetime.combine("
-                f"datetime({start_date.year}, {start_date.month}, {start_date.day}).date(), "
-                f"time(), ZoneInfo({pipeline.timezone!r})),"
-            ),
+            f"    start_date={_midnight_expr(pipeline.start_date, pipeline.timezone)},",
             f"    catchup={pipeline.catchup!r},",
             f"    tags={list(pipeline.tags)!r},",
             f"    default_args={default_args_repr},",
+            *_dag_settings(pipeline),
             ") as dag:",
         ]
     )
@@ -436,6 +432,40 @@ def render_python_dag(
     return "\n".join(lines), deps, container_image
 
 
+def _dag_settings(pipeline: PipelineSpec) -> list[str]:
+    """Render the settings of the DAG, without those that Airflow leaves out as well."""
+    settings = {
+        "description": pipeline.description,
+        "doc_md": pipeline.doc_text,
+        "max_active_runs": pipeline.max_active_runs,
+        "max_active_tasks": pipeline.max_active_tasks,
+        "dagrun_timeout": pipeline.dagrun_timeout,
+        "is_paused_upon_creation": pipeline.is_paused_upon_creation,
+    }
+    lines = [
+        f"    {name}={_setting_expr(value)},"
+        for name, value in settings.items()
+        if value is not None
+    ]
+    if pipeline.end_date is not None:
+        end_date = _midnight_expr(pipeline.end_date, pipeline.timezone)
+        lines.insert(0, f"    end_date={end_date},")
+    if pipeline.params:
+        lines.append("    params={")
+        for param in pipeline.params:
+            arguments = ", ".join(f"{name}={value!r}" for name, value in param.arguments.items())
+            lines.append(f"        {param.name!r}: Param({arguments}),")
+        lines.append("    },")
+    return lines
+
+
+def _midnight_expr(day: date, timezone: str) -> str:
+    return (
+        f"datetime.combine(datetime({day.year}, {day.month}, {day.day}).date(), "
+        f"time(), ZoneInfo({timezone!r}))"
+    )
+
+
 def _render_schedule(
     pipeline: PipelineSpec,
     airflow_imports: set[str],
@@ -443,7 +473,7 @@ def _render_schedule(
     deps: set[str],
 ) -> str:
     schedule = pipeline.schedule
-    if schedule is None or schedule == "@once":
+    if schedule in (None, "@once", "@continuous"):
         return repr(schedule)
     if isinstance(schedule, ScheduleSpec):
         params = {name: thaw_value(val) for name, val in schedule.parameters.fields}

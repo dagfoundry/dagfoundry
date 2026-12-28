@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterable
-from dataclasses import fields
+from dataclasses import MISSING, fields
 from datetime import date, timedelta
 
 from dagfoundry.core.duration import format_duration
@@ -10,6 +10,7 @@ from dagfoundry.core.models import (
     TASK_SETTINGS,
     ObjectValue,
     OutputRef,
+    ParamSpec,
     PipelineSpec,
     ScheduleSpec,
     TaskSpec,
@@ -20,6 +21,11 @@ PLAN_VERSION = 1
 # These came after the first plans. They are left out when they are not set, so that a plan
 # without them stays the same.
 _OPTIONAL_TASK_FIELDS = {"bindings", *TASK_SETTINGS} - {"retries"}
+# In the same way, a plan leaves these out when they have their default. The comparison of two
+# plans fills them in again.
+PIPELINE_DEFAULTS = {
+    field.name: field.default for field in fields(PipelineSpec) if field.default is not MISSING
+}
 
 
 def render_plan(pipelines: Iterable[PipelineSpec]) -> str:
@@ -47,7 +53,16 @@ def _to_json(value: object) -> object:
             or getattr(value, field.name) not in (None, ObjectValue(()))
         }
     if isinstance(value, PipelineSpec):
-        return {field.name: getattr(value, field.name) for field in fields(value)}
+        document = {field.name: getattr(value, field.name) for field in fields(value)}
+        tasks = document.pop("tasks")
+        chosen = {
+            name: item
+            for name, item in document.items()
+            if name not in PIPELINE_DEFAULTS or item != PIPELINE_DEFAULTS[name]
+        }
+        return {**chosen, "tasks": tasks}
+    if isinstance(value, ParamSpec):
+        return {"name": value.name, **dict(value.definition.fields)}
     if isinstance(value, timedelta):
         return format_duration(value)
     if isinstance(value, date):
