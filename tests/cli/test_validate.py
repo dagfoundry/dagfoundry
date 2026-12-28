@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -192,4 +193,5 @@ def test_a_defaults_folder_that_makes_no_sense_is_a_usage_error(
     command = [sys.executable, "-m", "dagfoundry.cli", "validate", ".", *arguments]
     result = subprocess.run(command, cwd=tmp_path, check=False, capture_output=True)
     assert result.returncode == 2
-    assert b"--defaults-folder" in result.stderr
+    # On GitHub Actions the message has colors, which can split the name of the option.
+    assert b"--defaults-folder" in re.sub(rb"\x1b\[[0-9;]*m", b"", result.stderr)
