@@ -11,7 +11,7 @@ from airflow.sdk import DAG, CronTriggerTimetable
 
 from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
-from dagfoundry.core.models import PipelineSpec, ScheduleSpec, TaskSpec
+from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec
 from dagfoundry.registry.operations import CallableRegistry, Operation
 
 
@@ -54,11 +54,15 @@ def build_dag(
 
 
 def _ordered_tasks(tasks: tuple[TaskSpec, ...]) -> list[TaskSpec]:
-    """Return tasks in topological order so upstream outputs exist before downstream tasks."""
+    """Create output producers first. Plain needs edges are wired after all operators exist."""
     by_id = {task.task_id: task for task in tasks}
     sorter: TopologicalSorter[str] = TopologicalSorter()
     for task in tasks:
-        sorter.add(task.task_id, *task.dependencies)
+        sorter.add(task.task_id)
+        for _, value in task.parameters.fields:
+            for item in value if isinstance(value, tuple) else (value,):
+                if isinstance(item, OutputRef):
+                    sorter.add(task.task_id, item.producer)
     return [by_id[task_id] for task_id in sorter.static_order() if task_id in by_id]
 
 
