@@ -3,7 +3,7 @@
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from airflow.sdk import DAG
@@ -16,10 +16,11 @@ class DAGFactory:
     Airflow does not run in the DAG folder.
     """
 
-    def __init__(self, path: str | os.PathLike[str]) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, container_runtime: Any = None) -> None:
         caller = sys._getframe(1).f_globals.get("__file__")
         folder = Path(os.path.abspath(caller)).parent if caller else Path.cwd()
         self._path = folder / path
+        self._container_runtime = container_runtime
 
     def build_all(self) -> dict[str, "DAG"]:
         """Return the DAGs by DAG ID.
@@ -37,7 +38,15 @@ class DAGFactory:
             raise InvalidPipelineError(result.diagnostics)
         return {
             pipeline.model.dag_id: build_dag(
-                pipeline.model, pipeline.callables, folder=pipeline.file.parent
+                pipeline.model,
+                pipeline.callables,
+                folder=pipeline.file.parent,
+                operations=pipeline.operations,
+                container_runtime=(
+                    self._container_runtime
+                    if self._container_runtime is not None
+                    else pipeline.container_runtime
+                ),
             )
             for pipeline in result.pipelines
         }

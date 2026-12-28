@@ -1,12 +1,16 @@
 """Find and read the project file, which holds what the pipelines of a project share."""
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
 from dagfoundry.parsers.yaml import parse_yaml
-from dagfoundry.registry.operations import CallableRegistry
+from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
+from dagfoundry.registry.etl import CatalogLoadError, load_etl_catalog
+from dagfoundry.registry.operations import CallableRegistry, Operation
 from dagfoundry.validation.schema import check_project_file
 
 PROJECT_FILE = "dagfoundry.yaml"
@@ -17,6 +21,8 @@ class Project:
     """The settings of a project. `callables` is None if the file that lists them has a problem."""
 
     callables: CallableRegistry | None
+    operations: tuple[Operation, ...] = ()
+    container_runtime: Mapping[str, Any] | None = None
 
 
 class ProjectFinder:
@@ -41,6 +47,7 @@ class ProjectFinder:
         return Project(CallableRegistry())
 
     def _read(self, project_file: Path, file: Path) -> Project:
+        project_dir = project_file.parent
         # Show the path the way the author wrote the path of the pipeline file, where possible.
         if not file.is_absolute() and project_file.is_relative_to(Path.cwd()):
             project_file = project_file.relative_to(Path.cwd())
@@ -66,4 +73,45 @@ class ProjectFinder:
                         message=str(error),
                     )
                 )
-        return Project(callables if valid else None)
+
+        seen_refs = {op.reference for op in BUILTIN_OPERATIONS}
+        operations: list[Operation] = []
+        for index, catalog_entry in enumerate(content.catalogs):
+            catalog_path = project_dir / catalog_entry
+            catalog_loc_path = ("catalogs", index)
+            try:
+                loaded = load_etl_catalog(catalog_path)
+            except CatalogLoadError as error:
+                valid = False
+                self._collector.add(
+                    Diagnostic(
+                        code="DF008",
+                        location=source.locate_value(catalog_loc_path),
+                        path=catalog_loc_path,
+                        message=str(error),
+                    )
+                )
+                continue
+            for operation in loaded:
+                if operation.reference in seen_refs:
+                    valid = False
+                    self._collector.add(
+                        Diagnostic(
+                            code="DF008",
+                            location=source.locate_value(catalog_loc_path),
+                            path=catalog_loc_path,
+                            message=(
+                                f'Catalog "{catalog_entry}" redefines operation '
+                                f'"{operation.reference}".'
+                            ),
+                        )
+                    )
+                else:
+                    seen_refs.add(operation.reference)
+                    operations.append(operation)
+
+        return Project(
+            callables if valid else None,
+            tuple(operations),
+            content.container_runtime,
+        )

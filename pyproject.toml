@@ -64,9 +64,9 @@ files = ["src", "tests"]
 python_version = "3.11"
 strict = true
 
-# The offline checks run without Airflow, so its names have no types there.
+# The offline checks run without Airflow or plugins, so their names have no types there.
 [[tool.mypy.overrides]]
-module = ["airflow.*"]
+module = ["airflow.*", "dagfoundry_plugins.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

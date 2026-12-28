@@ -15,9 +15,10 @@ from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import PythonOperator
 from airflow.sdk import DAG, BaseOperator
 
+from dagfoundry.airflow.docker import create_container_operator
 from dagfoundry.core.models import TaskSpec, thaw_value
 from dagfoundry.registry.builtin import EMPTY, PYTHON_CALLABLE, SHELL, SQL
-from dagfoundry.registry.operations import CallableRegistry
+from dagfoundry.registry.operations import CallableRegistry, Operation
 
 
 class DagBuildError(Exception):
@@ -76,20 +77,47 @@ ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
 
 
 def create_operator(
-    task: TaskSpec, dag: DAG, callables: CallableRegistry, folder: Path
+    task: TaskSpec,
+    dag: DAG,
+    callables: CallableRegistry,
+    folder: Path,
+    *,
+    operations: Mapping[tuple[str, int], Operation] = {},
+    operators: Mapping[str, Any] = {},
+    container_runtime: Any = None,
 ) -> BaseOperator:
     """Create the operator of a task and add it to the DAG."""
     common: dict[str, Any] = {"task_id": task.task_id, "dag": dag}
     if task.retries is not None:
         common["retries"] = task.retries
-    return ADAPTERS[task.operation, task.operation_version](
-        AdapterInput(
-            label=f'Task "{task.task_id}" of pipeline "{dag.dag_id}"',
-            parameters={name: thaw_value(value) for name, value in task.parameters.fields},
-            common=common,
-            callables=callables,
-            folder=folder,
+    label = f'Task "{task.task_id}" of pipeline "{dag.dag_id}"'
+    key = (task.operation, task.operation_version)
+    if key in ADAPTERS:
+        return ADAPTERS[key](
+            AdapterInput(
+                label=label,
+                parameters={name: thaw_value(value) for name, value in task.parameters.fields},
+                common=common,
+                callables=callables,
+                folder=folder,
+            )
         )
+    operation = operations.get(key)
+    if operation is not None and operation.kind == "container":
+        operator: object = create_container_operator(
+            task,
+            operation,
+            label=label,
+            common=common,
+            operators=operators,
+            container_runtime=container_runtime,
+            error_type=DagBuildError,
+        )
+        if not isinstance(operator, BaseOperator):
+            raise DagBuildError(f"{label} requires a container plugin that returns a BaseOperator.")
+        return operator
+    raise DagBuildError(
+        f'{label} uses "{task.operation}@{task.operation_version}", which has no Airflow adapter.'
     )
 
 

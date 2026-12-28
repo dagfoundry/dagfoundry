@@ -11,11 +11,13 @@ from dagfoundry.core.diagnostics import (
 )
 from dagfoundry.core.wording import closest, did_you_mean, one_of, with_article
 from dagfoundry.parsers.yaml import ParsedFile
+from dagfoundry.registry.etl import validate_arguments_against_schema
 from dagfoundry.registry.operations import (
     CallableRegistry,
     Operation,
     ParameterProblem,
     ParameterProblemKind,
+    PortSpec,
     ReferenceProblem,
     ReferenceProblemKind,
     check_parameters,
@@ -67,12 +69,20 @@ def check_operations(
 
     `callables` is None if they could not be read, so that no name is reported as unregistered.
     """
+    resolved_tasks: dict[str, Operation] = {}
+    for task_id, task in file.tasks.items():
+        if task.uses is None:
+            continue
+        found = find_operation(task.uses, catalog)
+        if isinstance(found, Operation):
+            resolved_tasks[task_id] = found
+
     for task_id, task in file.tasks.items():
         if task.uses is None:
             continue
         operation = find_operation(task.uses, catalog)
         if isinstance(operation, ReferenceProblem):
-            path = ("tasks", task_id, "uses")
+            path: LogicalPath = ("tasks", task_id, "uses")
             message, suggestion = _describe_reference(operation)
             collector.add(
                 Diagnostic(
@@ -83,9 +93,28 @@ def check_operations(
                     suggestion=suggestion,
                 )
             )
-        elif task.parameters is not None:
+            continue
+
+        if task.parameters is not None:
             path = ("tasks", task_id, "with")
-            _check_parameters(operation, task.parameters, callables, file.source, path, collector)
+            _check_parameters(
+                operation,
+                task.parameters,
+                callables,
+                file.source,
+                path,
+                collector,
+                resolved_tasks=resolved_tasks,
+                all_task_ids=frozenset(file.tasks),
+            )
+        if task.bindings:
+            _check_bindings(
+                operation,
+                task.bindings,
+                file.source,
+                ("tasks", task_id, "bindings"),
+                collector,
+            )
 
 
 def _describe_reference(problem: ReferenceProblem) -> tuple[str, str | None]:
@@ -122,20 +151,35 @@ def _check_parameters(
     source: ParsedFile,
     parent: LogicalPath,
     collector: DiagnosticCollector,
+    *,
+    resolved_tasks: Mapping[str, Operation] = {},
+    all_task_ids: frozenset[str] = frozenset(),
 ) -> None:
     """Report every problem in the values at `parent`, the path of a task's `with`."""
 
     def report(code: str, path: LogicalPath, message: str, suggestion: str | None) -> None:
-        path = (*parent, *path)
+        full_path = (*parent, *path)
         # An unknown or missing parameter is a problem with the key, and the others with the value.
         locate = source.locate if code in ("DF302", "DF304") else source.locate_value
         collector.add(
             Diagnostic(
-                code=code, location=locate(path), path=path, message=message, suggestion=suggestion
+                code=code,
+                location=locate(full_path),
+                path=full_path,
+                message=message,
+                suggestion=suggestion,
             )
         )
 
-    output_references = tuple(_output_references(values))
+    port_names = {port.name for port in operation.input_ports}
+    if port_names:
+        for port in operation.input_ports:
+            _check_input_port(port, values, resolved_tasks, all_task_ids, report)
+        argument_values = {key: value for key, value in values.items() if key not in port_names}
+    else:
+        argument_values = dict(values)
+
+    output_references = tuple(_output_references(argument_values))
     for path in output_references:
         report(
             "DF306",
@@ -144,9 +188,16 @@ def _check_parameters(
             "Write it to a shared table or file, and read it from there.",
         )
 
+    if operation.arguments_schema is not None:
+        raw_problems = validate_arguments_against_schema(
+            argument_values, operation.arguments_schema
+        )
+    else:
+        raw_problems = check_parameters(operation, argument_values, callables or CallableRegistry())
+
     problems = [
         problem
-        for problem in check_parameters(operation, values, callables or CallableRegistry())
+        for problem in raw_problems
         if callables is not None or problem.kind is not ParameterProblemKind.UNREGISTERED_CALLABLE
     ]
     # A misspelled required parameter is one mistake, although it is both unknown and missing.
@@ -159,6 +210,121 @@ def _check_parameters(
             continue
         code, message, suggestion = _describe_parameter(problem, operation)
         report(code, problem.path, message, suggestion)
+
+
+def _check_input_port(
+    port: PortSpec,
+    values: Mapping[str, object],
+    resolved_tasks: Mapping[str, Operation],
+    all_task_ids: frozenset[str],
+    report: object,
+) -> None:
+    """Validate one declared input port in a task's `with` mapping."""
+    assert callable(report)
+    if port.name not in values:
+        if port.required:
+            report(
+                "DF302", (port.name,), f'Missing parameter "{port.name}".', 'Add it under "with".'
+            )
+        return
+    value = values[port.name]
+    if port.is_list:
+        if not isinstance(value, list) or not value:
+            report(
+                "DF303",
+                (port.name,),
+                f'Expected a non-empty list of "{port.port_type}" output references.',
+                "Write a list of {from: <task>, output: <port>} entries.",
+            )
+            return
+        for index, item in enumerate(value):
+            _check_single_port_ref(
+                port, item, (port.name, index), resolved_tasks, all_task_ids, report
+            )
+    else:
+        _check_single_port_ref(port, value, (port.name,), resolved_tasks, all_task_ids, report)
+
+
+def _check_single_port_ref(
+    port: PortSpec,
+    value: object,
+    path: LogicalPath,
+    resolved_tasks: Mapping[str, Operation],
+    all_task_ids: frozenset[str],
+    report: object,
+) -> None:
+    assert callable(report)
+    if not (
+        isinstance(value, dict)
+        and value.keys() == {"from", "output"}
+        and isinstance(value["from"], str)
+        and isinstance(value["output"], str)
+    ):
+        report(
+            "DF303",
+            path,
+            f'Expected a "{port.port_type}" output reference.',
+            "Write {from: <task>, output: <port>}.",
+        )
+        return
+    producer = value["from"]
+    output_name = value["output"]
+    if producer not in all_task_ids:
+        # Unknown producer task is reported as DF101 by check_dependencies.
+        return
+    producer_op = resolved_tasks.get(producer)
+    if producer_op is None:
+        return
+    out_port = producer_op.output_port(output_name)
+    if out_port is None:
+        available = [p.name for p in producer_op.output_ports]
+        suggestion = (
+            _use(available)
+            if available
+            else f'"{producer_op.reference}" declares no named outputs.'
+        )
+        report(
+            "DF303",
+            (*path, "output"),
+            f'Task "{producer}" has no output "{output_name}".',
+            suggestion,
+        )
+        return
+    if out_port.port_type != port.port_type:
+        report(
+            "DF303",
+            path,
+            f'Expected a "{port.port_type}" output, found "{out_port.port_type}".',
+            f'Connect a task whose output has type "{port.port_type}".',
+        )
+
+
+def _check_bindings(
+    operation: Operation,
+    bindings: Mapping[str, str],
+    source: ParsedFile,
+    parent: LogicalPath,
+    collector: DiagnosticCollector,
+) -> None:
+    """Validate task-level `bindings` keys against an operation's declared binding keys."""
+    allowed = set(operation.binding_keys)
+    for key in bindings:
+        if key not in allowed:
+            path = (*parent, key)
+            suggestion = (
+                did_you_mean(closest(key, allowed))
+                or _use(operation.binding_keys)
+                or f'"{operation.reference}" takes no bindings.'
+            )
+            collector.add(
+                Diagnostic(
+                    code="DF304",
+                    location=source.locate(path),
+                    path=path,
+                    message=f'Unknown binding "{key}".',
+                    suggestion=suggestion,
+                )
+            )
 
 
 def _output_references(value: object, path: LogicalPath = ()) -> Iterator[LogicalPath]:

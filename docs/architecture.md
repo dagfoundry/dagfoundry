@@ -138,7 +138,25 @@ A catalog entry describes the stable public contract of an operation. An adapter
 
 Read declarative catalog metadata during offline validation. Import provider classes and trusted custom adapters only during target verification or DAG creation. Use explicit registration for custom operators. The offline parser must avoid importing user callables or constructing user-defined Python objects. Unknown operations should generate actionable diagnostics.
 
+The [dagfoundry-plugins proposal](../../dagfoundry-plugins/docs/dagfoundry-plugins.md) gives teams a shared Python package for reusable Airflow classes. A hand-written DAG can import those classes directly. DagFoundry adapters translate validated task and schedule definitions into calls to the same classes.
+
+For container tasks, the compiler and operator pass the versioned operation ID. The [container dispatcher](../../dagfoundry-container/docs/dagfoundry-container.md#dynamic-module-loading) uses Python's `importlib` to load the selected handler and connector factories from the image's registry at execution time.
+
 The Airflow adapter maps canonical task IDs, schedules, task groups and trigger rules to public Airflow APIs. Create tasks in stable order, resolve data references to upstream outputs, then bind remaining ordering edges. Use the [Airflow 3 public SDK](https://airflow.apache.org/docs/apache-airflow/stable/public-airflow-interface.html). Keep provider-specific behavior in individual adapters.
+
+## Repository boundaries
+
+The [DagFoundry organization](https://github.com/dagfoundry) will house three independently released projects. The two companion repositories are planned. Each project's design document lives in its own `docs/` folder. The links below assume the three project folders are side by side.
+
+| GitHub repository | Owns | Release artifacts |
+| --- | --- | --- |
+| `dagfoundry/dagfoundry` | Compiler, CLI, Airflow adapters and verification of generated DAGs | Compiler package and CLI |
+| `dagfoundry/dagfoundry-plugins` | [Shared Airflow components](../../dagfoundry-plugins/docs/dagfoundry-plugins.md), registration and operator integration tests | Python wheel, extension catalog and supported protocol versions |
+| `dagfoundry/dagfoundry-container` | [ETL runtime](../../dagfoundry-container/docs/dagfoundry-container.md), connectors and the operation request and result schemas | Container image by digest, ETL schemas, operation catalog and compatibility fixtures |
+
+Each repository owns its dependencies, CI, tags and release notes. A clean checkout builds using pinned artifacts, with no assumption about the location of another checkout. The compiler validates local copies of the catalogs offline. In compiler CI, only the Airflow integration job needs the plugins wheel and ETL image for end-to-end checks.
+
+For a new operation, the container project publishes its schema and image together. The plugins project tests the operator against that release. The compiler project checks that a generated DAG behaves like the hand-written pilot. Record the tested versions, artifact hashes and image digest in the deployment manifest. Reuse compatible releases of unchanged projects. Reject incompatible combinations before deployment and keep the previous verified set for rollback.
 
 ## Deployment modes
 

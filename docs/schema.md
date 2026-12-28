@@ -53,7 +53,7 @@ Each file is read once, even if it is reached in more than one way. Files are al
 | Field | Type | Required | Default | Example | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `name` | string | Yes | | `customer_pipeline` | The Airflow DAG ID. It must be unique across all the files checked together |
-| `schedule` | string or null | Yes | | `"0 2 * * *"` | When the DAG runs. See [Schedule](#schedule) |
+| `schedule` | string, mapping or null | Yes | | `"0 2 * * *"` | When the DAG runs. See [Schedule](#schedule) |
 | `start_date` | date | Yes | | `"2026-01-01"` | The first day the DAG can run, written as `YYYY-MM-DD`. It means midnight in `timezone` |
 | `timezone` | string | No | `UTC` | `Europe/Paris` | An IANA time zone name. It applies to `schedule` and `start_date` |
 | `catchup` | boolean | No | `false` | `true` | Whether Airflow creates the runs missed since `start_date` |
@@ -70,6 +70,7 @@ The defaults for `timezone` and `catchup` are fixed here. Airflow can change its
 | --- | --- | --- |
 | Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week. Numbers are checked offline. Names such as `MON` are left for Airflow to check |
 | Preset | `"@daily"` | One of `@once`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
+| Exchange timetable | `{uses: exchange.nyse@1, with: {delay_minutes: 15}}` | `exchange.nyse@1` (`NYSETimetable`) or `exchange.nse@1` (`NSETimetable`). Uses the pipeline's `timezone` |
 | Null | `null` | Never runs on its own. Someone or something has to trigger it |
 
 `schedule` is required so that a pipeline never stops running because a line was left out. Write `schedule: null` for a pipeline that is only triggered manually.
@@ -86,6 +87,7 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
 | `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish successfully first. Their order has no meaning |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
+| `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
 
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
 
@@ -106,6 +108,8 @@ callables:
 | --- | --- | --- | --- | --- | --- |
 | `version` | integer | Yes | | `1` | Selects the schema. Only `1` exists |
 | `callables` | mapping of name to import path | No | `{}` | `{clean_orders: customer_pipeline.tasks:clean_orders}` | The callables that tasks can use, written as `package.module:function` |
+| `catalogs` | list of strings | No | `[]` | `[catalog.json]` | Paths to container ETL operation catalog files exported by `dagfoundry-container catalog`, relative to `dagfoundry.yaml` |
+| `container_runtime` | mapping | No | None | `{image: dagfoundry-container:dev, environment: pilot, release: rel-001}` | Deployment runtime settings passed to `DagFoundryDockerOperator` |
 
 DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables needs no such file.
 

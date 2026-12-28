@@ -20,7 +20,7 @@ from airflow.serialization.serialized_objects import DagSerialization
 from dagfoundry.airflow.builder import build_dag
 from dagfoundry.compiler.freeze import build_model
 from dagfoundry.core.diagnostics import DiagnosticCollector
-from dagfoundry.core.models import PipelineSpec, TaskSpec, freeze_mapping
+from dagfoundry.core.models import OutputRef, PipelineSpec, TaskSpec, freeze_mapping
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import EMPTY, PYTHON_CALLABLE, SHELL, SQL
 from dagfoundry.registry.operations import CallableRegistry, Operation
@@ -117,6 +117,15 @@ def test_the_customer_example_becomes_a_dag() -> None:
     assert {task.owner for task in dag.tasks} == {"data-engineering"}
     assert "FROM customers\n" in dag.get_task("extract").sql
     assert dag.get_task("transform").bash_command == "python transform.py"
+
+
+def test_output_references_require_producers_during_construction() -> None:
+    source = task("source")
+    clean = task("clean", EMPTY, "source", data=OutputRef("source", "rows"))
+    load = task("load", EMPTY, "clean", data=[OutputRef("clean", "rows")])
+    dag = build(replace(ORDERS, tasks=(load, clean, source)))
+    assert dag.task_ids == ["source", "clean", "load"]
+    assert edges(dag) == {("source", "clean"), ("clean", "load")}
 
 
 def test_three_tasks_keep_their_ids_and_edges() -> None:
