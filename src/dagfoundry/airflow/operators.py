@@ -104,7 +104,7 @@ def create_operator(
         )
     operation = operations.get(key)
     if operation is not None and operation.kind == "container":
-        return create_container_operator(
+        operator: object = create_container_operator(
             task,
             operation,
             label=label,
@@ -113,6 +113,9 @@ def create_operator(
             container_runtime=container_runtime,
             error_type=DagBuildError,
         )
+        if not isinstance(operator, BaseOperator):
+            raise DagBuildError(f"{label} requires a container plugin that returns a BaseOperator.")
+        return operator
     raise DagBuildError(
         f'{label} uses "{task.operation}@{task.operation_version}", which has no Airflow adapter.'
     )

@@ -16,9 +16,7 @@ class DAGFactory:
     Airflow does not run in the DAG folder.
     """
 
-    def __init__(
-        self, path: str | os.PathLike[str], *, container_runtime: Any = None
-    ) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, container_runtime: Any = None) -> None:
         caller = sys._getframe(1).f_globals.get("__file__")
         folder = Path(os.path.abspath(caller)).parent if caller else Path.cwd()
         self._path = folder / path

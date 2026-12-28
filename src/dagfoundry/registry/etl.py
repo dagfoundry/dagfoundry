@@ -115,7 +115,9 @@ def _resolve_ref(schema: Mapping[str, Any], defs: Mapping[str, Any]) -> Mapping[
 def _extract_ports(schema: Mapping[str, Any], defs: Mapping[str, Any]) -> tuple[PortSpec, ...]:
     resolved = _resolve_ref(schema, defs)
     if "anyOf" in resolved and isinstance(resolved["anyOf"], list):
-        variants = [_resolve_ref(item, defs) for item in resolved["anyOf"] if isinstance(item, Mapping)]
+        variants = [
+            _resolve_ref(item, defs) for item in resolved["anyOf"] if isinstance(item, Mapping)
+        ]
         has_empty = any(not _mapping_properties(variant) for variant in variants)
         ports: dict[str, PortSpec] = {}
         for variant in variants:
@@ -129,7 +131,9 @@ def _ports_from_object(
     schema: Mapping[str, Any], defs: Mapping[str, Any], *, force_optional: bool
 ) -> tuple[PortSpec, ...]:
     props = _mapping_properties(schema)
-    required_set = set(schema.get("required", ())) if isinstance(schema.get("required"), list) else set()
+    required_set = (
+        set(schema.get("required", ())) if isinstance(schema.get("required"), list) else set()
+    )
     ports: list[PortSpec] = []
     for name, prop_schema in props.items():
         if not isinstance(prop_schema, Mapping):
@@ -161,9 +165,7 @@ def _extract_binding_keys(schema: Mapping[str, Any], defs: Mapping[str, Any]) ->
     return tuple(_mapping_properties(resolved).keys())
 
 
-def _extract_arguments_schema(
-    schema: Mapping[str, Any], defs: Mapping[str, Any]
-) -> dict[str, Any]:
+def _extract_arguments_schema(schema: Mapping[str, Any], defs: Mapping[str, Any]) -> dict[str, Any]:
     resolved = dict(_resolve_ref(schema, defs))
     if defs:
         resolved["$defs"] = dict(defs)
@@ -305,7 +307,9 @@ def _check_value(
                 ParameterProblemKind.WRONG_TYPE, path, expected="integer", found=type_name(value)
             )
     elif expected_type == "number":
-        if type(value) not in (int, float) or (isinstance(value, float) and not math.isfinite(value)):
+        if type(value) not in (int, float) or (
+            isinstance(value, float) and not math.isfinite(value)
+        ):
             yield ParameterProblem(
                 ParameterProblemKind.WRONG_TYPE, path, expected="number", found=type_name(value)
             )

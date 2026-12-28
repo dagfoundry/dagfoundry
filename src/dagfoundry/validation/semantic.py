@@ -193,9 +193,7 @@ def _check_parameters(
             argument_values, operation.arguments_schema
         )
     else:
-        raw_problems = check_parameters(
-            operation, argument_values, callables or CallableRegistry()
-        )
+        raw_problems = check_parameters(operation, argument_values, callables or CallableRegistry())
 
     problems = [
         problem
@@ -225,7 +223,9 @@ def _check_input_port(
     assert callable(report)
     if port.name not in values:
         if port.required:
-            report("DF302", (port.name,), f'Missing parameter "{port.name}".', 'Add it under "with".')
+            report(
+                "DF302", (port.name,), f'Missing parameter "{port.name}".', 'Add it under "with".'
+            )
         return
     value = values[port.name]
     if port.is_list:
@@ -234,7 +234,7 @@ def _check_input_port(
                 "DF303",
                 (port.name,),
                 f'Expected a non-empty list of "{port.port_type}" output references.',
-                'Write a list of {from: <task>, output: <port>} entries.',
+                "Write a list of {from: <task>, output: <port>} entries.",
             )
             return
         for index, item in enumerate(value):
@@ -264,7 +264,7 @@ def _check_single_port_ref(
             "DF303",
             path,
             f'Expected a "{port.port_type}" output reference.',
-            'Write {from: <task>, output: <port>}.',
+            "Write {from: <task>, output: <port>}.",
         )
         return
     producer = value["from"]
