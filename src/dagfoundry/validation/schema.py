@@ -173,6 +173,8 @@ class ProjectFile(StrictFields):
 
     version: int
     callables: dict[str, str] = {}
+    # None allows every operator class, and an empty mapping allows none.
+    operators: Annotated[dict[str, str] | None, _not_null("dict")] = None
     catalogs: list[str] = []
     container_runtime: Annotated[dict[str, Any] | None, _not_null("dict")] = None
 

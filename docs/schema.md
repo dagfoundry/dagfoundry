@@ -114,7 +114,7 @@ A task cannot need itself, and tasks cannot need each other in a loop.
 
 ## Project file
 
-A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the Python callables that a [`python.call@1`](operations.md) task can name, and the catalogs and runtime settings for container operations.
+A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the Python callables that a [`python.call@1`](operations.md) task can name, the operator classes that an [`airflow.operator@1`](operations.md#use-any-airflow-operator) task can use, and the catalogs and runtime settings for container operations.
 
 ```yaml
 version: 1
@@ -127,10 +127,11 @@ callables:
 | --- | --- | --- | --- | --- | --- |
 | `version` | integer | Yes | | `1` | Selects the schema. Only `1` exists |
 | `callables` | mapping of name to import path | No | `{}` | `{clean_orders: customer_pipeline.tasks:clean_orders}` | The callables that tasks can use, written as `package.module:function` |
+| `operators` | mapping of name to import path | No | Every class is allowed | `{s3_copy: airflow.providers.amazon.aws.operators.s3.S3CopyObjectOperator}` | The operator classes that `airflow.operator@1` tasks can use, written as `package.module.ClassName`. `{}` allows none |
 | `catalogs` | list of strings | No | `[]` | `[catalog.json]` | Paths to container ETL operation catalog files exported by `dagfoundry-container catalog`, relative to `dagfoundry.yaml` |
 | `container_runtime` | mapping | No | None | `{image: dagfoundry-container:dev, environment: pilot, release: rel-001}` | Deployment runtime settings passed to `DagFoundryDockerOperator` |
 
-DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables or container operations needs no such file.
+DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables, container operations or a limit on operator classes needs no such file.
 
 ## Rules for every field
 

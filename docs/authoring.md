@@ -125,6 +125,7 @@ Add `--format markdown` for a pull request comment or `--format json` for tools.
 | --- | --- |
 | The content of a `.sql` file that `query` names | `query_file` on the task, with a short hash of each version |
 | The import path of a callable in `dagfoundry.yaml` | `callable_path` on the task |
+| The import path of an operator class that the task names by its name in `dagfoundry.yaml` | `class_path` on the task |
 | The outputs that a catalog declares for a container operation | `expected_outputs` on the task |
 | The `container_runtime` settings in `dagfoundry.yaml` | `container_image` and `container_runtime.<setting>` on the pipeline, and one `container_runtime` change on each container task |
 
@@ -141,13 +142,14 @@ Exported 1 pipeline to dist (manifest: dist/manifest.json).
 
 This writes one DAG file per pipeline and a manifest with checksums, container images and runtime dependencies. Add `--require-digest` to fail unless every container image is pinned to a digest.
 
-An exported file gives the same DAG as `DAGFactory` builds from the same pipeline file. To load it, Airflow needs only the packages that the manifest lists under `runtime_dependencies`. The file still needs these parts of your project.
+An exported file gives the same DAG as `DAGFactory` builds from the same pipeline file. To load it, Airflow needs the packages that the manifest lists under `runtime_dependencies`, and those that provide the classes under `operator_classes`. DagFoundry cannot tell offline which package provides a class. The file still needs these parts of your project.
 
 | What a task uses | Where the exported file gets it |
 | --- | --- |
 | A shell command | The command runs in the folder of the pipeline file. The exported file finds that folder by the path from its own folder, such as `../pipelines`. Deploy the two folders at the same places relative to each other. The manifest gives the path as `pipeline_folder` |
 | A `.sql` file | The exported file holds a copy of the query. Export again after you change the `.sql` file |
 | A callable | The exported file imports it, so Airflow must be able to import its module |
+| An operator class | The exported file imports it, so Airflow must be able to import its module |
 
 If the folder of the pipeline file is missing where Airflow runs, the DAG still loads, and each shell task fails with an error that names the folder.
 

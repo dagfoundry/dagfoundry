@@ -682,3 +682,58 @@ def test_a_python_task_without_arguments_gets_no_check(
     assert "_check_arguments" not in source
     assert "import inspect" not in source
     assert _load(file, monkeypatch)["tidy"].kwargs["op_kwargs"] == {}
+
+
+def test_operator_classes_with_the_same_name_do_not_replace_each_other(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "pipelines"
+    _write_pipeline(
+        folder,
+        "orders",
+        "  Copy:\n"
+        "    uses: airflow.operator@1\n"
+        "    with: {class: first.jobs.Copy, arguments: {source: a, from: b}}\n"
+        "    retries: 2\n"
+        "  second:\n"
+        "    uses: airflow.operator@1\n"
+        "    with: {class: second.jobs.Copy}\n"
+        "  third:\n"
+        "    uses: airflow.operator@1\n"
+        "    with: {class: third.jobs.DAG}\n"
+        "  fourth:\n"
+        "    uses: airflow.operator@1\n"
+        "    with: {class: airflow.providers.standard.operators.bash.BashOperator}\n"
+        "  fifth:\n"
+        "    uses: shell.run@1\n"
+        "    with: {command: ls}\n",
+    )
+
+    result = export_pipelines([folder], output_dir=tmp_path / "dist")
+
+    source = result.files["orders.py"]
+    for line in (
+        "from first.jobs import Copy",
+        "from second.jobs import Copy as Copy_2",
+        "from third.jobs import DAG as DAG_2",
+        "    second = Copy_2(",
+        "    third = DAG_2(",
+        "    fourth = BashOperator(",
+    ):
+        assert f"{line}\n" in source
+    assert source.count("import BashOperator") == 1
+    # The task named Copy gets another variable, and "from" cannot be written as a keyword.
+    assert (
+        "    Copy_3 = Copy(\n"
+        "        task_id='Copy',\n"
+        "        source='a',\n"
+        "        **{'from': 'b'},\n"
+        "        retries=2,\n"
+        "    )\n"
+    ) in source
+    assert result.manifest["pipelines"][0]["operator_classes"] == [
+        "airflow.providers.standard.operators.bash.BashOperator",
+        "first.jobs.Copy",
+        "second.jobs.Copy",
+        "third.jobs.DAG",
+    ]

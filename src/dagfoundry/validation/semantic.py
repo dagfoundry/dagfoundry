@@ -15,6 +15,7 @@ from dagfoundry.registry.etl import validate_arguments_against_schema
 from dagfoundry.registry.operations import (
     CallableRegistry,
     Operation,
+    OperatorClasses,
     ParameterProblem,
     ParameterProblemKind,
     PortSpec,
@@ -22,6 +23,7 @@ from dagfoundry.registry.operations import (
     ReferenceProblemKind,
     check_parameters,
     find_operation,
+    is_class_path,
 )
 from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
 
@@ -30,6 +32,14 @@ _TASK_FIELDS = frozenset(field_names(TaskSettings)) - {"with"}
 _RETRIES_NAMES = frozenset({"max_retries", "num_retries", "retry", "retry_count", "retry_limit"})
 # The types that YAML reads from plain text, which become a string inside quotes.
 _QUOTABLE_TYPES = frozenset({"boolean", "date", "date and time", "integer", "number"})
+# The problems that nobody can be sure of while the project file cannot be read.
+_PROJECT_PROBLEMS = frozenset(
+    {
+        ParameterProblemKind.UNREGISTERED_CALLABLE,
+        ParameterProblemKind.INVALID_CLASS_PATH,
+        ParameterProblemKind.UNLISTED_CLASS,
+    }
+)
 
 
 def check_duplicate_dag_ids(files: Iterable[CheckedFile], collector: DiagnosticCollector) -> None:
@@ -64,10 +74,13 @@ def check_operations(
     catalog: Collection[Operation],
     callables: CallableRegistry | None,
     collector: DiagnosticCollector,
+    *,
+    classes: OperatorClasses | None = None,
 ) -> None:
     """Check the operation and the parameters of every task in a file.
 
-    `callables` is None if they could not be read, so that no name is reported as unregistered.
+    `callables` is None if the project file could not be read, so that no callable is reported as
+    unregistered and no operator class as unlisted. Without `classes`, every class is allowed.
     """
     resolved_tasks: dict[str, Operation] = {}
     for task_id, task in file.tasks.items():
@@ -104,6 +117,7 @@ def check_operations(
                 file.source,
                 path,
                 collector,
+                classes=classes,
                 resolved_tasks=resolved_tasks,
                 all_task_ids=frozenset(file.tasks),
             )
@@ -152,6 +166,7 @@ def _check_parameters(
     parent: LogicalPath,
     collector: DiagnosticCollector,
     *,
+    classes: OperatorClasses | None = None,
     resolved_tasks: Mapping[str, Operation] = {},
     all_task_ids: frozenset[str] = frozenset(),
 ) -> None:
@@ -193,12 +208,14 @@ def _check_parameters(
             argument_values, operation.arguments_schema
         )
     else:
-        raw_problems = check_parameters(operation, argument_values, callables or CallableRegistry())
+        raw_problems = check_parameters(
+            operation, argument_values, callables or CallableRegistry(), classes
+        )
 
     problems = [
         problem
         for problem in raw_problems
-        if callables is not None or problem.kind is not ParameterProblemKind.UNREGISTERED_CALLABLE
+        if callables is not None or problem.kind not in _PROJECT_PROBLEMS
     ]
     # A misspelled required parameter is one mistake, although it is both unknown and missing.
     misspelled = {_intended_parameter(problem) for problem in problems}
@@ -355,6 +372,7 @@ def _describe_parameter(
 ) -> tuple[str, str, str | None]:
     """Return the code, message and suggestion for a problem in a task's `with` values."""
     name = problem.path[0]
+    suggestion: str | None
     if problem.kind is ParameterProblemKind.MISSING_PARAMETER:
         return "DF302", f'Missing parameter "{name}".', 'Add it under "with".'
     if problem.kind is ParameterProblemKind.UNREGISTERED_CALLABLE:
@@ -364,6 +382,28 @@ def _describe_parameter(
             f'Callable "{problem.found}" is not registered.',
             did_you_mean(option) or "Register it in dagfoundry.yaml.",
         )
+    if problem.kind is ParameterProblemKind.UNLISTED_CLASS:
+        option = closest(str(problem.found), problem.known_names)
+        return (
+            "DF307",
+            f'Operator class "{problem.found}" is not listed.',
+            did_you_mean(option) or 'List it under "operators" in dagfoundry.yaml.',
+        )
+    if problem.kind is ParameterProblemKind.INVALID_CLASS_PATH:
+        dotted = str(problem.found).replace(":", ".")
+        example = dotted if is_class_path(dotted) else "package.module.ClassName"
+        return (
+            "DF303",
+            f'"{problem.found}" is not the import path of a class.',
+            f'Write "{example}".' if example == dotted else f'Write it like "{example}".',
+        )
+    if problem.kind is ParameterProblemKind.RESERVED_ARGUMENT:
+        argument = problem.path[-1]
+        suggestion = {
+            "retries": 'Use task-level "retries".',
+            "task_id": 'Remove it. The key under "tasks" is the task ID.',
+        }.get(str(argument), "Remove it.")
+        return "DF304", f'DagFoundry sets the argument "{argument}" itself.', suggestion
     if problem.kind is ParameterProblemKind.WRONG_TYPE:
         expected, found = str(problem.expected), str(problem.found)
         message = f"Expected {with_article(expected)}, found {with_article(found)}."
@@ -372,7 +412,7 @@ def _describe_parameter(
         needs_quotes = expected in ("string", "JSON value") and found in _QUOTABLE_TYPES
         return "DF303", message, "Put quotes around it." if needs_quotes else None
     if name in _TASK_FIELDS:
-        suggestion: str | None = 'It belongs on the task, not under "with".'
+        suggestion = 'It belongs on the task, not under "with".'
     elif name in _RETRIES_NAMES:
         suggestion = 'Use task-level "retries".'
     else:

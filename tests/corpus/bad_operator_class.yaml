@@ -1,0 +1,15 @@
+# expect: DF303 9:14 tasks.no_module.with.class
+# expect: DF304 15:9 tasks.reserved.with.arguments.retries
+version: 1
+pipeline: {name: bad_operator_class, schedule: null, start_date: "2026-01-01"}
+tasks:
+  no_module:
+    uses: airflow.operator@1
+    with:
+      class: BashOperator
+  reserved:
+    uses: airflow.operator@1
+    with:
+      class: acme.operators.CopyOperator
+      arguments:
+        retries: 3

@@ -14,7 +14,7 @@ from typing import Any
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import PLAN_VERSION, render_plan
 from dagfoundry.core.diagnostics import Diagnostic
-from dagfoundry.registry.builtin import PYTHON_CALLABLE, SQL
+from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
 
 # Shown in place of the value of an environment variable, which can be a password.
 _HIDDEN = "(hidden)"
@@ -211,8 +211,8 @@ def _load_side(paths: list[Path]) -> tuple[dict[str, dict[str, Any]], tuple[Diag
 def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[str, Any]]:
     """Return the plan of each pipeline, with what its DAG takes from outside the pipeline file.
 
-    That is the content of SQL files, the import paths of callables, the outputs that the catalog
-    declares and the container settings. A saved plan holds the model only, so it has none of them.
+    That is the content of SQL files, the import paths of callables and listed operator classes,
+    the outputs that the catalog declares and the container settings. A saved plan holds the model only, so it has none of them.
     """
     items = list(pipelines)
     raw = json.loads(render_plan(p.model for p in items))
@@ -237,6 +237,12 @@ def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[s
             elif reference == PYTHON_CALLABLE.reference:
                 name = task["parameters"]["callable"]
                 task["callable_path"] = compiled.callables.import_path(name)
+            elif reference == AIRFLOW_OPERATOR.reference:
+                written = task["parameters"]["class"]
+                import_path = compiled.classes.import_path(written)
+                # A task that names the import path itself already shows it in its parameters.
+                if import_path != written:
+                    task["class_path"] = import_path
         # A pipeline without container tasks does not use the container settings.
         if uses_container and compiled.container_runtime is not None:
             runtime = _plain(dict(compiled.container_runtime))
@@ -289,6 +295,7 @@ _TASK_FIELDS = (
     "dependencies",
     "retries",
     "callable_path",
+    "class_path",
     "expected_outputs",
 )
 

@@ -1,5 +1,6 @@
 """The catalog format, and the offline checks of a task's `uses` and `with` values."""
 
+import keyword
 import math
 import re
 from collections.abc import Collection, Iterator, Mapping
@@ -18,6 +19,7 @@ class ParameterType(Enum):
 
     STRING = "string"
     CALLABLE_NAME = "callable name"
+    OPERATOR_CLASS = "import path"
     JSON_MAPPING = "mapping"
 
 
@@ -28,6 +30,8 @@ class Parameter:
     name: str
     type: ParameterType
     required: bool = True
+    # The keys that a mapping cannot have, because DagFoundry sets them.
+    reserved: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,49 @@ class CallableRegistry:
         return self._import_paths[name]
 
 
+class OperatorClasses:
+    """The Airflow operator classes a project lets its tasks use. Nothing here imports them.
+
+    A project that lists no classes allows every class. An empty list allows none.
+    """
+
+    def __init__(self, listed: Mapping[str, str] | None = None) -> None:
+        """Take the import path of each listed class by name, or None if there is no list."""
+        for name, import_path in (listed or {}).items():
+            if not is_class_path(import_path):
+                raise ValueError(
+                    f'Import path "{import_path}" of operator "{name}" must look like '
+                    '"package.module.ClassName".'
+                )
+        self._listed = None if listed is None else dict(listed)
+
+    @property
+    def is_restricted(self) -> bool:
+        """Say whether the project lists the classes that it allows."""
+        return self._listed is not None
+
+    def known_names(self) -> tuple[str, ...]:
+        """List what a task can write for a listed class: its name or its import path."""
+        listed = self._listed or {}
+        return tuple(sorted({*listed, *listed.values()}))
+
+    def import_path(self, written: str) -> str | None:
+        """Return the import path of the class that a task names, or None if it is not allowed."""
+        if self._listed is None:
+            return written if is_class_path(written) else None
+        if written in self._listed:
+            return self._listed[written]
+        return written if written in self._listed.values() else None
+
+
+def is_class_path(text: str) -> bool:
+    """Say whether a text has the form "package.module.ClassName"."""
+    parts = text.split(".")
+    return len(parts) > 1 and all(
+        part.isidentifier() and not keyword.iskeyword(part) for part in parts
+    )
+
+
 class ParameterProblemKind(Enum):
     """What is wrong with a `with` value."""
 
@@ -139,6 +186,9 @@ class ParameterProblemKind(Enum):
     MISSING_PARAMETER = "missing required parameter"
     WRONG_TYPE = "wrong type"
     UNREGISTERED_CALLABLE = "unregistered callable"
+    INVALID_CLASS_PATH = "invalid class path"
+    UNLISTED_CLASS = "unlisted class"
+    RESERVED_ARGUMENT = "reserved argument"
 
 
 @dataclass(frozen=True)
@@ -153,21 +203,27 @@ class ParameterProblem:
     path: tuple[str | int, ...]
     # Set for a wrong type.
     expected: str | None = None
-    # The type found for a wrong type, or the name used for an unregistered callable.
+    # The type found for a wrong type, or the name used for a callable or a class.
     found: str | None = None
-    # The names that do exist, for an unknown parameter or an unregistered callable.
+    # The names that do exist, for an unknown parameter, callable or class.
     known_names: tuple[str, ...] = ()
 
 
 def check_parameters(
-    operation: Operation, values: Mapping[Any, object], callables: CallableRegistry
+    operation: Operation,
+    values: Mapping[Any, object],
+    callables: CallableRegistry,
+    classes: OperatorClasses | None = None,
 ) -> tuple[ParameterProblem, ...]:
     """Return every problem in a task's `with` values: in file order, then what is missing."""
-    return tuple(_parameter_problems(operation, values, callables))
+    return tuple(_parameter_problems(operation, values, callables, classes or OperatorClasses()))
 
 
 def _parameter_problems(
-    operation: Operation, values: Mapping[Any, object], callables: CallableRegistry
+    operation: Operation,
+    values: Mapping[Any, object],
+    callables: CallableRegistry,
+    classes: OperatorClasses,
 ) -> Iterator[ParameterProblem]:
     parameters = {parameter.name: parameter for parameter in operation.parameters}
     for name, value in values.items():
@@ -178,18 +234,21 @@ def _parameter_problems(
                 ParameterProblemKind.UNKNOWN_PARAMETER, (name,), known_names=tuple(parameters)
             )
         else:
-            yield from _value_problems(parameters[name], value, callables)
+            yield from _value_problems(parameters[name], value, callables, classes)
     for parameter in operation.parameters:
         if parameter.required and parameter.name not in values:
             yield ParameterProblem(ParameterProblemKind.MISSING_PARAMETER, (parameter.name,))
 
 
 def _value_problems(
-    parameter: Parameter, value: object, callables: CallableRegistry
+    parameter: Parameter, value: object, callables: CallableRegistry, classes: OperatorClasses
 ) -> Iterator[ParameterProblem]:
     path = (parameter.name,)
     if parameter.type is ParameterType.JSON_MAPPING:
         if isinstance(value, dict):
+            for name in value:
+                if name in parameter.reserved:
+                    yield ParameterProblem(ParameterProblemKind.RESERVED_ARGUMENT, (*path, name))
             yield from _json_problems(value, path)
         else:
             yield _wrong_type(path, parameter.type.value, type_name(value))
@@ -201,6 +260,17 @@ def _value_problems(
             path,
             found=value,
             known_names=callables.names(),
+        )
+    elif parameter.type is ParameterType.OPERATOR_CLASS and classes.import_path(value) is None:
+        yield ParameterProblem(
+            (
+                ParameterProblemKind.UNLISTED_CLASS
+                if classes.is_restricted
+                else ParameterProblemKind.INVALID_CLASS_PATH
+            ),
+            path,
+            found=value,
+            known_names=classes.known_names(),
         )
 
 

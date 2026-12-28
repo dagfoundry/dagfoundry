@@ -17,12 +17,12 @@ from airflow.sdk import DAG, BaseOperator
 
 from dagfoundry.airflow.docker import create_container_operator
 from dagfoundry.core.models import TaskSpec, thaw_value
-from dagfoundry.registry.builtin import EMPTY, PYTHON_CALLABLE, SHELL, SQL
-from dagfoundry.registry.operations import CallableRegistry, Operation
+from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, EMPTY, PYTHON_CALLABLE, SHELL, SQL
+from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
 class DagBuildError(Exception):
-    """A checked pipeline needs a callable or a file that this environment cannot load."""
+    """A checked pipeline needs something that this environment cannot load or refuses."""
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,7 @@ class AdapterInput:
     callables: CallableRegistry
     # The folder of the pipeline file.
     folder: Path
+    classes: OperatorClasses
 
 
 def _empty(task: AdapterInput) -> BaseOperator:
@@ -68,11 +69,23 @@ def _python_callable(task: AdapterInput) -> BaseOperator:
     return PythonOperator(python_callable=function, op_kwargs=arguments, **task.common)
 
 
+def _airflow_operator(task: AdapterInput) -> BaseOperator:
+    written = task.parameters["class"]
+    operator_class = _load_operator_class(task, written)
+    try:
+        return operator_class(**task.parameters.get("arguments", {}), **task.common)
+    except Exception as error:  # The constructor of an operator can raise anything.
+        raise DagBuildError(
+            f'{task.label} cannot create the operator "{written}". {_describe(error)}'
+        ) from error
+
+
 ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
     (EMPTY.id, EMPTY.version): _empty,
     (SHELL.id, SHELL.version): _shell,
     (SQL.id, SQL.version): _sql,
     (PYTHON_CALLABLE.id, PYTHON_CALLABLE.version): _python_callable,
+    (AIRFLOW_OPERATOR.id, AIRFLOW_OPERATOR.version): _airflow_operator,
 }
 
 
@@ -85,6 +98,7 @@ def create_operator(
     operations: Mapping[tuple[str, int], Operation] = {},
     operators: Mapping[str, Any] = {},
     container_runtime: Any = None,
+    classes: OperatorClasses | None = None,
 ) -> BaseOperator:
     """Create the operator of a task and add it to the DAG."""
     common: dict[str, Any] = {"task_id": task.task_id, "dag": dag}
@@ -100,6 +114,7 @@ def create_operator(
                 common=common,
                 callables=callables,
                 folder=folder,
+                classes=classes or OperatorClasses(),
             )
         )
     operation = operations.get(key)
@@ -152,6 +167,22 @@ def _load_callable(task: AdapterInput, name: str) -> Callable[..., object]:
         raise DagBuildError(f"{problem} {_describe(error)}") from error
     if not callable(target):
         raise DagBuildError(f"{problem} It is not callable: {target!r}")
+    return target
+
+
+def _load_operator_class(task: AdapterInput, written: str) -> type[BaseOperator]:
+    import_path = task.classes.import_path(written)
+    if import_path is None:
+        raise DagBuildError(f'{task.label} cannot use the operator class "{written}".')
+    problem = f'{task.label} cannot use the operator class "{written}"'
+    problem += "." if import_path == written else f', listed as "{import_path}".'
+    module, _, name = import_path.rpartition(".")
+    try:
+        target: object = getattr(import_module(module), name)
+    except Exception as error:  # Importing a module can raise anything.
+        raise DagBuildError(f"{problem} {_describe(error)}") from error
+    if not (isinstance(target, type) and issubclass(target, BaseOperator)):
+        raise DagBuildError(f"{problem} It is not an Airflow operator: {target!r}")
     return target
 
 

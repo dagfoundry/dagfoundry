@@ -68,6 +68,42 @@ tasks:
       arguments:
         day: "{{ ds }}"
     needs: [publish, archive]
+  wait:
+    uses: airflow.operator@1
+    with:
+      class: airflow.providers.standard.sensors.date_time.DateTimeSensor
+      arguments:
+        target_time: "{{ ds }}T08:00:00+00:00"
+        poke_interval: 30
+        mode: reschedule
+    needs: [clean]
+    retries: 4
+  report:
+    uses: airflow.operator@1
+    with:
+      class: parity_jobs.ReportOperator
+      arguments:
+        sections: [totals, {name: late, limit: 1.5}]
+        title: null
+    needs: [wait]
+"""
+
+# The operator stands for one of a provider that DagFoundry knows nothing about.
+JOBS = """\
+from airflow.sdk import BaseOperator
+
+
+def clean(day):
+    return day
+
+
+class ReportOperator(BaseOperator):
+    template_fields = ("sections", "title")
+
+    def __init__(self, *, sections, title, **kwargs):
+        super().__init__(**kwargs)
+        self.sections = sections
+        self.title = title
 """
 
 CATALOG: dict[str, Any] = {
@@ -179,7 +215,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # Jinja would fail on the last line if Airflow loaded this script as a template.
     script = write(folder / "publish.sh", "#!/bin/bash\nname=orders\necho ran ${#name} {{ day }}\n")
     script.chmod(0o755)
-    write(tmp_path / "parity_jobs.py", "def clean(day):\n    return day\n")
+    write(tmp_path / "parity_jobs.py", JOBS)
     monkeypatch.syspath_prepend(tmp_path)
     return tmp_path
 
@@ -218,6 +254,12 @@ def test_an_exported_dag_is_stored_like_the_dag_of_the_factory(project: Path) ->
     assert stored(exported) == stored(built)
     # Airflow does not store the function of a Python task.
     assert exported.get_task("clean").python_callable is built.get_task("clean").python_callable
+    for dag in (built, exported):
+        report, wait = dag.get_task("report"), dag.get_task("wait")
+        assert type(report).__name__ == "ReportOperator"
+        assert report.sections == ["totals", {"name": "late", "limit": 1.5}]
+        assert report.title is None
+        assert (wait.poke_interval, wait.mode, wait.retries) == (30, "reschedule", 4)
 
 
 def test_the_shell_tasks_of_an_exported_dag_do_the_same(project: Path) -> None:

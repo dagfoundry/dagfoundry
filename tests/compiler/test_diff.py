@@ -535,3 +535,21 @@ def test_a_change_in_the_outputs_of_a_catalog_operation_is_a_change_of_its_tasks
     assert _task_changes(base, proposed) == {
         "load": [("expected_outputs", ["receipt"], ["report"])]
     }
+
+
+def test_a_new_import_path_of_a_listed_operator_is_a_change_of_its_task(tmp_path: Path) -> None:
+    def project(name: str, import_path: str) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "dagfoundry.yaml").write_text(
+            f"version: 1\noperators:\n  copy: {import_path}\n", encoding="utf-8"
+        )
+        (folder / "a.yaml").write_text(
+            'version: 1\npipeline: {name: a, schedule: null, start_date: "2026-01-01"}\n'
+            "tasks:\n  move: {uses: airflow.operator@1, with: {class: copy}}\n",
+            encoding="utf-8",
+        )
+        return folder
+
+    base, proposed = project("base", "acme.Copy"), project("proposed", "acme.Drop")
+    assert _task_changes(base, proposed) == {"move": [("class_path", "acme.Copy", "acme.Drop")]}
