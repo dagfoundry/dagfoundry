@@ -1,5 +1,6 @@
 """The operations that come with DagFoundry. Refer to them by constant, not by name."""
 
+from dagfoundry.core.models import TASK_SETTINGS
 from dagfoundry.registry.operations import Operation, Parameter, ParameterType
 
 EMPTY = Operation("empty.run", 1)
@@ -36,7 +37,7 @@ AIRFLOW_OPERATOR = Operation(
             ParameterType.JSON_MAPPING,
             required=False,
             # DagFoundry gives these to every operator itself.
-            reserved=("dag", "retries", "task_id"),
+            reserved=("dag", "task_id", *TASK_SETTINGS),
         ),
     ),
 )

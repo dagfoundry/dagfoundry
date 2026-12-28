@@ -553,3 +553,17 @@ def test_a_new_import_path_of_a_listed_operator_is_a_change_of_its_task(tmp_path
 
     base, proposed = project("base", "acme.Copy"), project("proposed", "acme.Drop")
     assert _task_changes(base, proposed) == {"move": [("class_path", "acme.Copy", "acme.Drop")]}
+
+
+def test_a_changed_task_setting_is_a_change_of_its_task(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base")
+    proposed = _write_builtin_dir(tmp_path / "proposed")
+    for folder, settings in (
+        (base, "    execution_timeout: 60m\n    retry_delay: 60s\n"),
+        (proposed, "    execution_timeout: 2h\n    retry_delay: 1m\n    pool: warehouse\n"),
+    ):
+        with (folder / "customers.yaml").open("a", encoding="utf-8") as file:
+            file.write(settings)
+    assert _task_changes(base, proposed) == {
+        "publish": [("execution_timeout", "1h", "2h"), ("pool", None, "warehouse")]
+    }

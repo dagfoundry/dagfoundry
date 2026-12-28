@@ -399,10 +399,12 @@ def _describe_parameter(
         )
     if problem.kind is ParameterProblemKind.RESERVED_ARGUMENT:
         argument = problem.path[-1]
-        suggestion = {
-            "retries": 'Use task-level "retries".',
-            "task_id": 'Remove it. The key under "tasks" is the task ID.',
-        }.get(str(argument), "Remove it.")
+        if argument in _TASK_FIELDS:
+            suggestion = f'Use task-level "{argument}".'
+        elif argument == "task_id":
+            suggestion = 'Remove it. The key under "tasks" is the task ID.'
+        else:
+            suggestion = "Remove it."
         return "DF304", f'DagFoundry sets the argument "{argument}" itself.', suggestion
     if problem.kind is ParameterProblemKind.WRONG_TYPE:
         expected, found = str(problem.expected), str(problem.found)

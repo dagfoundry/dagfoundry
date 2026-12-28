@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import types
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Self
 
@@ -737,3 +738,30 @@ def test_operator_classes_with_the_same_name_do_not_replace_each_other(
         "second.jobs.Copy",
         "third.jobs.DAG",
     ]
+
+
+def test_an_exported_file_has_the_task_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "pipelines"
+    _write_pipeline(
+        folder,
+        "orders",
+        "  timedelta:\n"
+        "    uses: empty.run@1\n"
+        "    retry_delay: 0s\n"
+        "    execution_timeout: 1w1h30m\n"
+        "    depends_on_past: false\n",
+    )
+    _write_pipeline(folder, "plain", "  only:\n    uses: empty.run@1\n")
+
+    result = export_pipelines([folder], output_dir=tmp_path / "dist")
+
+    assert (
+        "        execution_timeout=timedelta(days=7, hours=1, minutes=30),\n"
+        in (result.files["orders.py"])
+    )
+    assert "timedelta" not in result.files["plain.py"]
+    operator = _load(tmp_path / "dist/orders.py", monkeypatch)["timedelta_2"]
+    assert operator.kwargs["retry_delay"] == timedelta(0)
+    assert operator.kwargs["depends_on_past"] is False

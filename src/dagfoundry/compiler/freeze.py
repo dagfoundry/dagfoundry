@@ -1,9 +1,11 @@
 """Turn a checked file into the immutable model and its source map."""
 
 from collections.abc import Collection
+from typing import Any
 
 from dagfoundry.core.diagnostics import SourceLocation
 from dagfoundry.core.models import (
+    TASK_SETTINGS,
     FieldKey,
     OutputRef,
     PipelineSpec,
@@ -67,14 +69,15 @@ def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]
                 parameters[port.name] = ref
                 implied_deps.add(ref.producer)
 
+    settings: dict[str, Any] = {name: getattr(task, name) for name in TASK_SETTINGS}
     return TaskSpec(
         task_id=task_id,
         operation=operation_id,
         operation_version=int(version),
         parameters=freeze_mapping(parameters),
         dependencies=tuple(sorted(set(task.needs) | implied_deps)),
-        retries=task.retries,
         bindings=freeze_mapping(task.bindings),
+        **settings,
     )
 
 

@@ -6,7 +6,7 @@ their layout, comments and order of fields. The source map says where each field
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import TypeAlias
 
 from dagfoundry.core.diagnostics import LogicalPath, SourceLocation
@@ -33,7 +33,7 @@ Value: TypeAlias = str | int | float | bool | None | OutputRef | ObjectValue | t
 
 @dataclass(frozen=True)
 class TaskSpec:
-    """One task. `retries` is None where the file leaves the choice to Airflow."""
+    """One task. A setting is None where the file leaves the choice to Airflow."""
 
     task_id: str
     operation: str
@@ -42,6 +42,40 @@ class TaskSpec:
     dependencies: tuple[str, ...]
     retries: int | None
     bindings: ObjectValue = ObjectValue(())
+    retry_delay: timedelta | None = None
+    retry_exponential_backoff: float | None = None
+    execution_timeout: timedelta | None = None
+    trigger_rule: str | None = None
+    pool: str | None = None
+    pool_slots: int | None = None
+    queue: str | None = None
+    priority_weight: int | None = None
+    depends_on_past: bool | None = None
+    max_active_tis_per_dag: int | None = None
+    doc_md: str | None = None
+
+    @property
+    def settings(self) -> dict[str, object]:
+        """The settings that the file chooses, by the name of the operator argument."""
+        chosen = {name: getattr(self, name) for name in TASK_SETTINGS}
+        return {name: value for name, value in chosen.items() if value is not None}
+
+
+# The task fields that every Airflow operator takes as an argument with the same name.
+TASK_SETTINGS = (
+    "retries",
+    "retry_delay",
+    "retry_exponential_backoff",
+    "execution_timeout",
+    "trigger_rule",
+    "pool",
+    "pool_slots",
+    "queue",
+    "priority_weight",
+    "depends_on_past",
+    "max_active_tis_per_dag",
+    "doc_md",
+)
 
 
 @dataclass(frozen=True)
