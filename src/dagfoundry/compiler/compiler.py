@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,7 @@ from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, Severit
 from dagfoundry.core.models import PipelineSpec, SourceMap
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
-from dagfoundry.registry.operations import CallableRegistry, Operation
+from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 from dagfoundry.validation.dependencies import check_dependencies
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
 from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operations
@@ -29,6 +29,7 @@ class CompiledPipeline:
     callables: CallableRegistry
     operations: tuple[Operation, ...] = ()
     container_runtime: Mapping[str, Any] | None = None
+    classes: OperatorClasses = field(default_factory=OperatorClasses)
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,9 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
         if content is not None:
             catalog = (*BUILTIN_OPERATIONS, *project.operations)
             check_dependencies(content, collector, catalog)
-            check_operations(content, catalog, project.callables, collector)
+            check_operations(
+                content, catalog, project.callables, collector, classes=project.classes
+            )
             checked.append((file, content, project, catalog))
     check_duplicate_dag_ids([content for _, content, _, _ in checked], collector)
 
@@ -101,6 +104,7 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
             callables=project.callables,
             operations=project.operations,
             container_runtime=project.container_runtime,
+            classes=project.classes,
         )
         for file, content, project, catalog in checked
         if content.source.file not in broken

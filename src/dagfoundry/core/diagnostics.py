@@ -33,6 +33,7 @@ CODES: Mapping[str, str] = MappingProxyType(
         "DF304": "Unknown parameter",
         "DF305": "Unregistered callable",
         "DF306": "Unsupported output reference",
+        "DF307": "Unlisted operator class",
     }
 )
 

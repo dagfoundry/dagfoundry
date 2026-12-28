@@ -12,7 +12,7 @@ from airflow.sdk import DAG, CronTriggerTimetable
 from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec
-from dagfoundry.registry.operations import CallableRegistry, Operation
+from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
 def build_dag(
@@ -22,6 +22,7 @@ def build_dag(
     *,
     operations: Collection[Operation] = (),
     container_runtime: Any = None,
+    classes: OperatorClasses | None = None,
 ) -> DAG:
     """Build the DAG of a checked pipeline.
 
@@ -47,6 +48,7 @@ def build_dag(
             operations=operation_map,
             operators=operators,
             container_runtime=container_runtime,
+            classes=classes,
         )
     for task in pipeline.tasks:
         operators[task.task_id].set_upstream([operators[name] for name in task.dependencies])

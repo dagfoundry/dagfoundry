@@ -11,7 +11,7 @@ import json
 import keyword
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -21,7 +21,7 @@ from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
 from dagfoundry.core.diagnostics import Diagnostic
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
-from dagfoundry.registry.builtin import SHELL
+from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, SHELL
 from dagfoundry.registry.operations import Operation
 
 MANIFEST_VERSION = 1
@@ -31,6 +31,9 @@ _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 # Airflow, so tests/integration/test_export_parity.py compares these with the operators.
 BASH_TEMPLATE_ENDINGS = (".sh", ".bash")
 SQL_TEMPLATE_ENDINGS = (".sql", ".json")
+
+# The names that a generated module gives to things of its own.
+_RESERVED_NAMES = frozenset({"dag", "CONTAINER_RUNTIME", "PIPELINE_FOLDER", "_check_arguments"})
 
 # Goes into a module whose tasks give arguments to callables. The Airflow adapter makes the
 # same check, with the same message, when DAGFactory builds the DAG.
@@ -71,6 +74,9 @@ class ExportedPipeline:
     plan_sha256: str = ""
     # Where the shell commands of the DAG run, as the file names it. None without a shell task.
     pipeline_folder: str | None = None
+    # The classes that `airflow.operator@1` tasks import. Nothing offline can tell which package
+    # provides a class, so the runtime dependencies do not name it.
+    operator_classes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -160,6 +166,7 @@ def export_pipelines(
                     if SHELL.reference in operations
                     else None
                 ),
+                operator_classes=tuple(sorted(set(_operator_paths(compiled).values()))),
             )
         )
 
@@ -178,6 +185,7 @@ def export_pipelines(
                 "operations": list(entry.operations),
                 "container_image": entry.container_image,
                 "pipeline_folder": entry.pipeline_folder,
+                "operator_classes": list(entry.operator_classes),
             }
             for entry in exported_entries
         ],
@@ -258,6 +266,8 @@ def render_python_dag(
                         callable_aliases[cname] = attr_name
                     else:
                         callable_imports.append(f"from {mod_name} import {attr_name} as {alias}")
+        elif op_ref == AIRFLOW_OPERATOR.reference:
+            pass  # The import is added below, when every other name in the module is known.
         elif key in op_map and op_map[key].kind == "container":
             has_container_task = True
         else:
@@ -333,6 +343,10 @@ def render_python_dag(
         *sorted(set(plugin_imports)),
         *(["", *sorted(set(callable_imports))] if callable_imports else []),
     ]
+    operator_paths = _operator_paths(compiled)
+    class_imports, class_names = _import_classes(set(operator_paths.values()), import_lines)
+    if class_imports:
+        import_lines.extend(["", *class_imports])
     lines.append("")
     lines.extend(import_lines)
     # A task whose ID is the name of an import, such as BashOperator, gets another name.
@@ -391,6 +405,9 @@ def render_python_dag(
                 op_map=op_map,
                 var_names=var_names,
                 callable_aliases=callable_aliases,
+                class_names={
+                    task_id: class_names[path] for task_id, path in operator_paths.items()
+                },
                 pipeline_folder=compiled.file.parent,
                 dag_id=pipeline.dag_id,
             )
@@ -449,6 +466,7 @@ def _render_task(
     op_map: Mapping[tuple[str, int], Operation],
     var_names: Mapping[str, str],
     callable_aliases: Mapping[str, str],
+    class_names: Mapping[str, str],
     pipeline_folder: Path,
     dag_id: str,
 ) -> list[str]:
@@ -512,6 +530,16 @@ def _render_task(
             "    )",
         ]
 
+    if op_ref == AIRFLOW_OPERATOR.reference:
+        operator_arguments: Any = params.get("arguments", {})
+        return [
+            f"    {var} = {class_names[task.task_id]}(",
+            f"        task_id={task.task_id!r},",
+            *_keyword_arguments(operator_arguments),
+            *retries_arg,
+            "    )",
+        ]
+
     operation = op_map[(task.operation, task.operation_version)]
     port_names = {port.name for port in operation.input_ports}
     input_entries: list[str] = []
@@ -542,6 +570,59 @@ def _render_task(
     lines.extend(retries_arg)
     lines.append("    )")
     return lines
+
+
+def _operator_paths(compiled: CompiledPipeline) -> dict[str, str]:
+    """Return the import path of the class of each `airflow.operator@1` task, by task ID."""
+    paths: dict[str, str] = {}
+    for task in compiled.model.tasks:
+        if _reference(task) == AIRFLOW_OPERATOR.reference:
+            written = str(dict(task.parameters.fields)["class"])
+            import_path = compiled.classes.import_path(written)
+            if import_path is None:
+                raise ExportError(
+                    f'Task "{task.task_id}" of pipeline "{compiled.model.dag_id}" cannot use '
+                    f'the operator class "{written}".'
+                )
+            paths[task.task_id] = import_path
+    return paths
+
+
+def _import_classes(
+    paths: Iterable[str], import_lines: list[str]
+) -> tuple[list[str], dict[str, str]]:
+    """Return the statements that import some classes, and the name of each class by its path.
+
+    A class keeps its own name, unless the module already uses that name for something else.
+    """
+    used = {*_RESERVED_NAMES} | _imported_names(import_lines)
+    statements: list[str] = []
+    names: dict[str, str] = {}
+    for path in sorted(paths):
+        module, _, name = path.rpartition(".")
+        statement = f"from {module} import {name}"
+        if statement in import_lines:  # A built-in operation uses the same class.
+            names[path] = name
+            continue
+        alias = _unused_name(name, used)
+        used.add(alias)
+        names[path] = alias
+        statements.append(statement if alias == name else f"{statement} as {alias}")
+    return statements, names
+
+
+def _keyword_arguments(arguments: Mapping[str, Any]) -> list[str]:
+    """Render the arguments of a call. A name that Python cannot write there goes in a mapping."""
+    plain = {
+        name: value
+        for name, value in arguments.items()
+        if name.isidentifier() and not keyword.iskeyword(name)
+    }
+    others = {name: value for name, value in arguments.items() if name not in plain}
+    return [
+        *(f"        {name}={value!r}," for name, value in plain.items()),
+        *([f"        **{others!r},"] if others else []),
+    ]
 
 
 def _text_argument(name: str, text: str, endings: tuple[str, ...], what: str) -> list[str]:
@@ -611,18 +692,22 @@ def _imported_names(import_lines: Iterable[str]) -> set[str]:
 
 def _task_var_names(tasks: list[TaskSpec], imported: set[str]) -> dict[str, str]:
     """Choose the variable of each task. None takes a name that the module already uses."""
-    used: set[str] = {"dag", "CONTAINER_RUNTIME", "PIPELINE_FOLDER", "_check_arguments", *imported}
+    used = {*_RESERVED_NAMES} | imported
     mapping: dict[str, str] = {}
     for task in tasks:
-        base = _safe_identifier(task.task_id)
-        candidate = base
-        counter = 2
-        while candidate in used:
-            candidate = f"{base}_{counter}"
-            counter += 1
+        candidate = _unused_name(_safe_identifier(task.task_id), used)
         used.add(candidate)
         mapping[task.task_id] = candidate
     return mapping
+
+
+def _unused_name(base: str, used: Collection[str]) -> str:
+    candidate = base
+    counter = 2
+    while candidate in used:
+        candidate = f"{base}_{counter}"
+        counter += 1
+    return candidate
 
 
 def _safe_identifier(text: str) -> str:

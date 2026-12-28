@@ -1,0 +1,7 @@
+# expect: DF307 7:19 tasks.copy.with.class
+version: 1
+pipeline: {name: unlisted_operator, schedule: null, start_date: "2026-01-01"}
+tasks:
+  copy:
+    uses: airflow.operator@1
+    with: {class: copy_ordrs}

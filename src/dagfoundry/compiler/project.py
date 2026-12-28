@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +10,7 @@ from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.etl import CatalogLoadError, load_etl_catalog
-from dagfoundry.registry.operations import CallableRegistry, Operation
+from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 from dagfoundry.validation.schema import check_project_file
 
 PROJECT_FILE = "dagfoundry.yaml"
@@ -23,6 +23,7 @@ class Project:
     callables: CallableRegistry | None
     operations: tuple[Operation, ...] = ()
     container_runtime: Mapping[str, Any] | None = None
+    classes: OperatorClasses = field(default_factory=OperatorClasses)
 
 
 class ProjectFinder:
@@ -74,6 +75,21 @@ class ProjectFinder:
                     )
                 )
 
+        for name, import_path in (content.operators or {}).items():
+            try:
+                OperatorClasses({name: import_path})
+            except ValueError as error:
+                valid = False
+                path = ("operators", name)
+                self._collector.add(
+                    Diagnostic(
+                        code="DF008",
+                        location=source.locate_value(path),
+                        path=path,
+                        message=str(error),
+                    )
+                )
+
         seen_refs = {op.reference for op in BUILTIN_OPERATIONS}
         operations: list[Operation] = []
         for index, catalog_entry in enumerate(content.catalogs):
@@ -114,4 +130,5 @@ class ProjectFinder:
             callables if valid else None,
             tuple(operations),
             content.container_runtime,
+            OperatorClasses(content.operators) if valid else OperatorClasses(),
         )

@@ -181,3 +181,16 @@ def test_a_pipeline_that_is_unknown_broken_or_ambiguous_is_not_found(tmp_path: P
     assert find_pipeline(tmp_path, "missing") is None
     assert find_pipeline(tmp_path, "invalid") is None
     assert find_pipeline(tmp_path, "twice") is None
+
+
+@pytest.mark.parametrize("operators", ["{copy: acme.Copy, load: wrong}", "["])
+def test_a_broken_project_file_does_not_make_its_operator_classes_unlisted(
+    tmp_path: Path, operators: str
+) -> None:
+    write(
+        tmp_path,
+        dagfoundry=f"version: 1\noperators: {operators}\n",
+        a=VALID + "  copy: {uses: airflow.operator@1, with: {class: copy}}\n",
+    )
+    (diagnostic,) = compile_pipelines([tmp_path]).diagnostics
+    assert Path(diagnostic.location.file).name == "dagfoundry.yaml"

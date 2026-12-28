@@ -53,6 +53,7 @@ def test_the_catalog_lists_the_built_in_operations() -> None:
         "shell.run@1",
         "sql.execute@1",
         "python.call@1",
+        "airflow.operator@1",
     ]
 
 

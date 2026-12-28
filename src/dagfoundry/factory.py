@@ -60,6 +60,7 @@ class DAGFactory:
             pipeline.callables,
             folder=pipeline.file.parent,
             operations=pipeline.operations,
+            classes=pipeline.classes,
             container_runtime=(
                 self._container_runtime
                 if self._container_runtime is not None

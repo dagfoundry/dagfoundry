@@ -105,3 +105,47 @@ def test_the_project_file_is_shown_like_the_pipeline_file(
     assert names_for(tmp_path / "pipelines/a.yaml")[1][0].location.file == absolute
     monkeypatch.chdir(tmp_path / "pipelines")
     assert names_for(Path("a.yaml"))[1][0].location.file == absolute
+
+
+def test_a_project_file_lists_the_operator_classes_that_are_allowed(tmp_path: Path) -> None:
+    write(tmp_path / "open/dagfoundry.yaml", "version: 1\n")
+    write(tmp_path / "none/dagfoundry.yaml", "version: 1\noperators: {}\n")
+    write(tmp_path / "some/dagfoundry.yaml", "version: 1\noperators: {copy: acme.jobs.Copy}\n")
+    collector = DiagnosticCollector()
+    finder = ProjectFinder(collector)
+    found = {
+        folder: [
+            finder.project_of(tmp_path / folder / "a.yaml").classes.import_path(written)
+            for written in ("copy", "acme.jobs.Copy", "acme.jobs.Move")
+        ]
+        for folder in ("open", "none", "some")
+    }
+    assert collector.diagnostics == ()
+    assert found == {
+        "open": [None, "acme.jobs.Copy", "acme.jobs.Move"],
+        "none": [None, None, None],
+        "some": ["acme.jobs.Copy", "acme.jobs.Copy", None],
+    }
+
+
+@pytest.mark.parametrize(
+    ("operators", "message"),
+    [
+        (
+            "{copy: acme.jobs:Copy}",
+            (
+                'Import path "acme.jobs:Copy" of operator "copy" must look like '
+                '"package.module.ClassName".'
+            ),
+        ),
+        ("~", "Expected a mapping, found null."),
+    ],
+)
+def test_a_problem_in_the_list_of_operator_classes_is_located(
+    tmp_path: Path, operators: str, message: str
+) -> None:
+    write(tmp_path / "dagfoundry.yaml", f"version: 1\noperators: {operators}\n")
+    names, (diagnostic,) = names_for(tmp_path / "a.yaml")
+    assert names is None
+    assert (diagnostic.code, diagnostic.location.line) == ("DF008", 2)
+    assert diagnostic.message == message

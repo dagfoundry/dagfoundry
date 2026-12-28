@@ -11,13 +11,21 @@ from rich.console import Console
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, render_text
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
-from dagfoundry.registry.operations import CallableRegistry, Operation, Parameter, ParameterType
+from dagfoundry.registry.operations import (
+    CallableRegistry,
+    Operation,
+    OperatorClasses,
+    Parameter,
+    ParameterType,
+)
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
 from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operations
 
 ROOT = Path(__file__).parents[2]
 PIPELINE = 'version: 1\npipeline: {name: a, schedule: null, start_date: "2026-01-01"}\n'
-EVERY_OPERATION = 'Use "empty.run@1", "shell.run@1", "sql.execute@1" or "python.call@1".'
+EVERY_OPERATION = (
+    'Use "empty.run@1", "shell.run@1", "sql.execute@1", "python.call@1" or "airflow.operator@1".'
+)
 NOT_SUPPORTED = "Passing an output from one task to another is not supported yet."
 TABLE_COPIES = (Operation("table.copy", 1), Operation("table.copy", 2), Operation("table.drop", 1))
 
@@ -32,13 +40,17 @@ def read(file: Path, content: str, collector: DiagnosticCollector) -> CheckedFil
 
 
 def check(
-    folder: Path, content: str, catalog: Collection[Operation] = BUILTIN_OPERATIONS
+    folder: Path,
+    content: str,
+    catalog: Collection[Operation] = BUILTIN_OPERATIONS,
+    classes: OperatorClasses | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Check the operations in a file, with "clean_orders" as the only registered callable."""
     callables = CallableRegistry()
     callables.register("clean_orders", "project.tasks:clean_orders")
     collector = DiagnosticCollector()
-    check_operations(read(folder / "a.yaml", content, collector), catalog, callables, collector)
+    file = read(folder / "a.yaml", content, collector)
+    check_operations(file, catalog, callables, collector, classes=classes)
     return collector.diagnostics
 
 
@@ -412,3 +424,91 @@ def test_callables_that_could_not_be_read_are_not_reported_as_unregistered(tmp_p
     check_operations(file, BUILTIN_OPERATIONS, None, collector)
     # Other mistakes in the same task are still found.
     assert [diagnostic.code for diagnostic in collector.diagnostics] == ["DF304"]
+
+
+COPY = "acme.operators.copy.CopyOperator"
+
+
+def test_any_operator_class_is_allowed_without_a_list(tmp_path: Path) -> None:
+    # There is no package named "acme".
+    content = task("airflow.operator@1", f"class: {COPY}", "arguments: {keys: [a, {b: 1.5}], n: ~}")
+    assert check(tmp_path, content) == ()
+
+
+@pytest.mark.parametrize(
+    ("written", "suggestion"),
+    [
+        ("CopyOperator", 'Write it like "package.module.ClassName".'),
+        ("acme.copy:CopyOperator", 'Write "acme.copy.CopyOperator".'),
+        ("acme..CopyOperator", 'Write it like "package.module.ClassName".'),
+        ("acme.class.CopyOperator", 'Write it like "package.module.ClassName".'),
+        ("acme-jobs.CopyOperator", 'Write it like "package.module.ClassName".'),
+    ],
+)
+def test_a_class_that_is_no_import_path_is_an_error(
+    tmp_path: Path, written: str, suggestion: str
+) -> None:
+    diagnostics = check(tmp_path, task("airflow.operator@1", f'class: "{written}"'))
+    message = f'"{written}" is not the import path of a class.'
+    assert summary(diagnostics) == [("DF303", 7, message, suggestion)]
+
+
+@pytest.mark.parametrize("written", ["copy", COPY])
+def test_a_listed_class_is_allowed_by_name_and_by_import_path(tmp_path: Path, written: str) -> None:
+    content = task("airflow.operator@1", f"class: {written}")
+    assert check(tmp_path, content, classes=OperatorClasses({"copy": COPY})) == ()
+
+
+@pytest.mark.parametrize(
+    ("listed", "written", "suggestion"),
+    [
+        ({"copy": COPY}, "copyy", 'Did you mean "copy"?'),
+        ({"copy": COPY}, "acme.operators.copy.CopyOperatr", f'Did you mean "{COPY}"?'),
+        ({"copy": COPY}, "other.Thing", 'List it under "operators" in dagfoundry.yaml.'),
+        ({}, COPY, 'List it under "operators" in dagfoundry.yaml.'),
+    ],
+)
+def test_a_class_that_the_project_does_not_list_is_an_error(
+    tmp_path: Path, listed: dict[str, str], written: str, suggestion: str
+) -> None:
+    content = task("airflow.operator@1", f"class: {written}")
+    diagnostics = check(tmp_path, content, classes=OperatorClasses(listed))
+    message = f'Operator class "{written}" is not listed.'
+    assert summary(diagnostics) == [("DF307", 7, message, suggestion)]
+
+
+def test_the_arguments_of_an_operator_are_plain_values_that_dagfoundry_does_not_set(
+    tmp_path: Path,
+) -> None:
+    content = task(
+        "airflow.operator@1",
+        f"class: {COPY}",
+        "arguments:",
+        "  task_id: other",
+        "  retries: 3",
+        "  dag: ~",
+        "  day: 2026-01-01",
+    )
+    assert summary(check(tmp_path, content)) == [
+        (
+            "DF304",
+            9,
+            'DagFoundry sets the argument "task_id" itself.',
+            'Remove it. The key under "tasks" is the task ID.',
+        ),
+        (
+            "DF304",
+            10,
+            'DagFoundry sets the argument "retries" itself.',
+            'Use task-level "retries".',
+        ),
+        ("DF304", 11, 'DagFoundry sets the argument "dag" itself.', "Remove it."),
+        ("DF303", 12, "Expected a JSON value, found a date.", "Put quotes around it."),
+    ]
+
+
+def test_an_operator_without_a_class_is_an_error(tmp_path: Path) -> None:
+    diagnostics = check(tmp_path, task("airflow.operator@1", "arguments: {}"))
+    assert [(item.code, item.message) for item in diagnostics] == [
+        ("DF302", 'Missing parameter "class".')
+    ]

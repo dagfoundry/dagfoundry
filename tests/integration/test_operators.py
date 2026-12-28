@@ -13,12 +13,20 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.sensors.date_time import DateTimeSensor
 
 from dagfoundry.airflow.builder import build_dag
 from dagfoundry.airflow.operators import ADAPTERS, DagBuildError
 from dagfoundry.core.models import PipelineSpec, TaskSpec, freeze_mapping
-from dagfoundry.registry.builtin import BUILTIN_OPERATIONS, EMPTY, PYTHON_CALLABLE, SHELL, SQL
-from dagfoundry.registry.operations import CallableRegistry, Operation
+from dagfoundry.registry.builtin import (
+    AIRFLOW_OPERATOR,
+    BUILTIN_OPERATIONS,
+    EMPTY,
+    PYTHON_CALLABLE,
+    SHELL,
+    SQL,
+)
+from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
 def create(
@@ -27,6 +35,7 @@ def create(
     *,
     retries: int | None = None,
     callables: dict[str, str] | None = None,
+    classes: dict[str, str] | None = None,
     folder: Path = Path(),
     entry_file: Path | None = None,
 ) -> Any:
@@ -36,7 +45,7 @@ def create(
         registry.register(name, import_path)
     task = TaskSpec("run", operation.id, operation.version, freeze_mapping(parameters), (), retries)
     pipeline = PipelineSpec("orders", None, date(2026, 1, 1), "UTC", False, None, (), (task,))
-    dag: Any = build_dag(pipeline, registry, folder)
+    dag: Any = build_dag(pipeline, registry, folder, classes=OperatorClasses(classes))
     if entry_file is not None:
         dag.fileloc = str(entry_file)
     dag.resolve_template_files()
@@ -193,3 +202,44 @@ def test_a_callable_that_does_not_describe_its_arguments_is_not_checked() -> Non
         callables={"dict": "builtins:dict"},
     )
     assert operator.op_kwargs == {"day": "{{ ds }}"}
+
+
+DATE_SENSOR = "airflow.providers.standard.sensors.date_time.DateTimeSensor"
+
+
+@pytest.mark.parametrize("written", [DATE_SENSOR, "wait"])
+def test_airflow_operator(written: str) -> None:
+    operator = create(
+        AIRFLOW_OPERATOR,
+        {"class": written, "arguments": {"target_time": "{{ ds }}", "poke_interval": 30}},
+        retries=2,
+        classes={"wait": DATE_SENSOR},
+    )
+    assert type(operator) is DateTimeSensor
+    assert (operator.task_id, operator.retries, operator.poke_interval) == ("run", 2, 30)
+    assert render(operator).target_time == "2026-01-01"
+
+
+@pytest.mark.parametrize(
+    ("import_path", "arguments", "problem"),
+    [
+        ("no_such_module.Copy", {}, "No module named 'no_such_module'"),
+        ("airflow.sdk.NoSuchOperator", {}, "NoSuchOperator"),
+        ("datetime.date", {}, "It is not an Airflow operator: <class 'datetime.date'>"),
+        ("json.dumps", {}, "It is not an Airflow operator: <function dumps"),
+        (DATE_SENSOR, {}, "target_time"),
+        (DATE_SENSOR, {"target_time": "x", "poke_intervall": 30}, "poke_intervall"),
+    ],
+)
+def test_an_operator_that_cannot_be_created_is_an_error_that_says_where(
+    import_path: str, arguments: dict[str, object], problem: str
+) -> None:
+    with pytest.raises(DagBuildError) as caught:
+        create(AIRFLOW_OPERATOR, {"class": import_path, "arguments": arguments})
+    for part in ('Task "run"', 'pipeline "orders"', f'"{import_path}"', problem):
+        assert part in str(caught.value)
+
+
+def test_a_class_outside_the_list_is_not_imported() -> None:
+    with pytest.raises(DagBuildError, match="cannot use the operator class"):
+        create(AIRFLOW_OPERATOR, {"class": DATE_SENSOR}, classes={})

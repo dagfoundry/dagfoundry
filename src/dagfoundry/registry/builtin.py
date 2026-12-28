@@ -25,4 +25,20 @@ PYTHON_CALLABLE = Operation(
     ),
 )
 
-BUILTIN_OPERATIONS = (EMPTY, SHELL, SQL, PYTHON_CALLABLE)
+# Any operator class, for work that no other operation covers.
+AIRFLOW_OPERATOR = Operation(
+    "airflow.operator",
+    1,
+    (
+        Parameter("class", ParameterType.OPERATOR_CLASS),
+        Parameter(
+            "arguments",
+            ParameterType.JSON_MAPPING,
+            required=False,
+            # DagFoundry gives these to every operator itself.
+            reserved=("dag", "retries", "task_id"),
+        ),
+    ),
+)
+
+BUILTIN_OPERATIONS = (EMPTY, SHELL, SQL, PYTHON_CALLABLE, AIRFLOW_OPERATOR)
