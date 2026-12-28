@@ -282,7 +282,8 @@ def test_an_exported_container_dag_is_stored_like_the_dag_of_the_factory(project
     result = export_pipelines([folder], output_dir=project / "exported")
     assert not result.has_errors
     exported = runpy.run_path(str(project / "exported/customers.py"))["dag"]
-    built = DAGFactory(folder).build_all()["customers"]
+    # Any, because the type of an Airflow operator does not have what the plugin adds to it.
+    built: Any = DAGFactory(folder).build_all()["customers"]
 
     assert stored(exported) == stored(built)
     for task_id in ("extract", "notify"):
