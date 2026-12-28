@@ -46,6 +46,7 @@ Each file is read once, even if it is reached in more than one way. Files are al
 | --- | --- | --- | --- | --- | --- |
 | `version` | integer | Yes | | `1` | Selects the schema. Only `1` exists |
 | `pipeline` | mapping | Yes | | See [Pipeline](#pipeline) | Settings for the whole DAG |
+| `defaults` | mapping | No | `{}` | See [Defaults](#defaults) | Settings for every task in the file that does not set them itself |
 | `tasks` | mapping of task ID to task | Yes | | See [Tasks](#tasks) | The tasks in the DAG. At least one is required |
 
 ## Pipeline
@@ -127,6 +128,7 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `uses` | string | Yes | | `shell.run@1` | The operation to run, written as `<operation>@<major version>` |
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
 | `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
+| `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
 | `retry_delay` | [duration](#durations) | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
 | `retry_exponential_backoff` | number | No | Airflow's own default | `2` | What the delay is multiplied by after each retry. 0 or more. `0` and `1` keep it the same |
@@ -139,7 +141,6 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `depends_on_past` | boolean | No | Airflow's own default | `true` | Whether the task waits for its own success in the previous DAG run |
 | `max_active_tis_per_dag` | integer | No | Airflow's own default | `1` | How many runs of this task can be active at once, across all DAG runs. 1 or more |
 | `doc_md` | string | No | None | `Loads the orders.` | Notes on the task in Markdown, which Airflow shows |
-| `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
 
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
 
@@ -159,7 +160,49 @@ tasks:
     pool: warehouse
 ```
 
-A setting that you leave out keeps the default of the operator or of the Airflow installation, which can differ between environments. Offline checks cannot tell whether a pool or a queue exists.
+A setting that is not in the task or in any [defaults](#defaults) that apply to it keeps the default of the operator or of the Airflow installation, which can differ between environments. Offline checks cannot tell whether a pool or a queue exists.
+
+### Defaults
+
+A `defaults` block holds [task settings](#task-settings), the fields from `retries` to `doc_md`. It can be in the [project file](#project-file), for every task of the project, and in a pipeline file, for every task of that pipeline.
+
+```yaml
+# dagfoundry.yaml
+version: 1
+defaults:
+  retries: 2
+  retry_delay: 5m
+  pool: warehouse
+```
+
+```yaml
+# pipelines/orders.yaml
+version: 1
+pipeline: {name: orders, schedule: "@daily", start_date: "2026-01-01"}
+defaults:
+  retries: 3
+tasks:
+  extract:
+    uses: shell.run@1
+    with: {command: python extract.py}
+  load:
+    uses: shell.run@1
+    with: {command: python load.py}
+    needs: [extract]
+    retries: 5
+    pool: null
+```
+
+| Task | `retries` | `retry_delay` | `pool` |
+| --- | --- | --- | --- |
+| `extract` | 3, from the pipeline | 5 minutes, from the project | `warehouse`, from the project |
+| `load` | 5, from the task | 5 minutes, from the project | Airflow's own default |
+
+- **Precedence:** a task wins over its pipeline, and a pipeline wins over the project. Each setting is decided on its own.
+- **Removal:** null removes an inherited value and leaves the choice to Airflow. A task and the `defaults` of a pipeline can use it. In the project file null is an error, because there is nothing to remove.
+- **Replacement:** a value replaces the inherited one as a whole, and nothing is merged. The same will hold for lists. No task setting is a list today, and `needs` cannot have a default.
+
+Only the closest project file counts, so the defaults of two project files are never combined. `plan` compares the resolved tasks. A change of a default is therefore a change of each task that inherits it, and of no other task.
 
 ### Durations
 
@@ -197,7 +240,7 @@ A task cannot need itself, and tasks cannot need each other in a loop.
 
 ## Project file
 
-A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the Python callables that a [`python.call@1`](operations.md) task can name, the operator classes that an [`airflow.operator@1`](operations.md#use-any-airflow-operator) task can use, and the catalogs and runtime settings for container operations.
+A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the [defaults](#defaults) for task settings, the Python callables that a [`python.call@1`](operations.md) task can name, the operator classes that an [`airflow.operator@1`](operations.md#use-any-airflow-operator) task can use, and the catalogs and runtime settings for container operations.
 
 ```yaml
 version: 1
@@ -213,8 +256,9 @@ callables:
 | `operators` | mapping of name to import path | No | Every class is allowed | `{s3_copy: airflow.providers.amazon.aws.operators.s3.S3CopyObjectOperator}` | The operator classes that `airflow.operator@1` tasks can use, written as `package.module.ClassName`. `{}` allows none |
 | `catalogs` | list of strings | No | `[]` | `[catalog.json]` | Paths to container ETL operation catalog files exported by `dagfoundry-container catalog`, relative to `dagfoundry.yaml` |
 | `container_runtime` | mapping | No | None | `{image: dagfoundry-container:dev, environment: pilot, release: rel-001}` | Deployment runtime settings passed to `DagFoundryDockerOperator` |
+| `defaults` | mapping | No | `{}` | `{retries: 2, retry_delay: 5m}` | Settings for every task of the project that neither the task nor its pipeline sets. See [Defaults](#defaults) |
 
-DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables, container operations or a limit on operator classes needs no such file.
+DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without defaults, callables, container operations or a limit on operator classes needs no such file.
 
 ## Rules for every field
 
@@ -222,7 +266,7 @@ DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file
 - A repeated key in the same mapping is an error, even when both values are equal.
 - Values are not converted. `catchup: "false"` is an error because the value is a string, and `version: "1"` is an error for the same reason.
 - `start_date` can be written with or without quotes. Both forms mean the same day.
-- Only `schedule` and the `default` of a param accept null. Leave out any other optional field to get its default.
+- Null has a meaning in three places: `schedule`, the `default` of a param, and a task setting that [removes an inherited value](#defaults). Leave out any other optional field to get its default. YAML reads a field with nothing after the colon as null, so `retries:` is the same as `retries: null`.
 
 ## Not in this version
 

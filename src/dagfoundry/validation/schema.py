@@ -16,6 +16,7 @@ from pydantic import (
     Field,
     ValidationError,
     ValidationInfo,
+    field_validator,
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
@@ -380,33 +381,49 @@ class PipelineSettings(StrictFields):
     ] = {}
 
 
-class TaskSettings(StrictFields):
+class TaskDefaults(StrictFields):
+    """The task settings that a `defaults` block can hold, and that a task can override.
+
+    A setting that is not written keeps the inherited value. Null removes it, which leaves the
+    choice to Airflow.
+    """
+
+    retries: Annotated[int, Field(ge=0)] | None = None
+    retry_delay: _Duration | None = None
+    retry_exponential_backoff: (
+        Annotated[float, BeforeValidator(_read_multiplier), Field(ge=0, allow_inf_nan=False)] | None
+    ) = None
+    execution_timeout: _Timeout | None = None
+    trigger_rule: Annotated[str, AfterValidator(_check_trigger_rule)] | None = None
+    pool: _Name | None = None
+    pool_slots: _PositiveInteger | None = None
+    queue: _Name | None = None
+    priority_weight: Annotated[int, Field(ge=-_MAX_INTEGER - 1, le=_MAX_INTEGER)] | None = None
+    depends_on_past: bool | None = None
+    max_active_tis_per_dag: _PositiveInteger | None = None
+    doc_md: str | None = None
+
+
+class ProjectDefaults(TaskDefaults):
+    """The lowest layer. It inherits nothing, so null could only be a mistake."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _refuse_null(cls, value: object) -> object:
+        if value is None:
+            raise invalid_value(
+                "There is no inherited value for null to remove.",
+                "Give it a value, or remove the field.",
+            )
+        return value
+
+
+class TaskSettings(TaskDefaults):
     """The fields of one task. Operations and their parameters are checked later."""
 
     uses: str
-    parameters: dict[str, Any] = Field(default={}, alias="with")
+    parameters: dict[str, Any] = Field(default_factory=dict, alias="with")
     needs: list[str] = []
-    retries: Annotated[Annotated[int, Field(ge=0)] | None, _not_null("int")] = None
-    # Each of these is None where the file leaves the choice to Airflow.
-    retry_delay: Annotated[_Duration | None, _not_null("duration")] = None
-    retry_exponential_backoff: Annotated[
-        Annotated[float, BeforeValidator(_read_multiplier), Field(ge=0, allow_inf_nan=False)]
-        | None,
-        _not_null("float"),
-    ] = None
-    execution_timeout: Annotated[_Timeout | None, _not_null("duration")] = None
-    trigger_rule: Annotated[
-        Annotated[str, AfterValidator(_check_trigger_rule)] | None, _not_null("string")
-    ] = None
-    pool: Annotated[_Name | None, _not_null("string")] = None
-    pool_slots: Annotated[_PositiveInteger | None, _not_null("int")] = None
-    queue: Annotated[_Name | None, _not_null("string")] = None
-    priority_weight: Annotated[
-        Annotated[int, Field(ge=-_MAX_INTEGER - 1, le=_MAX_INTEGER)] | None, _not_null("int")
-    ] = None
-    depends_on_past: Annotated[bool | None, _not_null("bool")] = None
-    max_active_tis_per_dag: Annotated[_PositiveInteger | None, _not_null("int")] = None
-    doc_md: Annotated[str | None, _not_null("string")] = None
     bindings: dict[str, str] = {}
 
 
@@ -415,6 +432,7 @@ class PipelineFile(StrictFields):
 
     version: int
     pipeline: PipelineSettings
+    defaults: TaskDefaults = TaskDefaults()
     tasks: Annotated[
         dict[
             Annotated[str, _identifier("task ID", r"[\w-]{1,250}", '"_" and "-"')],
@@ -433,6 +451,7 @@ class ProjectFile(StrictFields):
     operators: Annotated[dict[str, str] | None, _not_null("dict")] = None
     catalogs: list[str] = []
     container_runtime: Annotated[dict[str, Any] | None, _not_null("dict")] = None
+    defaults: ProjectDefaults = ProjectDefaults()
 
 
 @dataclass(frozen=True)
@@ -532,7 +551,7 @@ def check_project_file(source: ParsedFile, collector: DiagnosticCollector) -> Pr
     """Check a project file. Return None if there is any problem."""
     if not _has_known_version(source, collector):
         return None
-    return _check_shape(ProjectFile, lambda path: ProjectFile, source, collector)[0]
+    return _check_shape(ProjectFile, _project_model_at, source, collector)[0]
 
 
 def _has_known_version(source: ParsedFile, collector: DiagnosticCollector) -> bool:
@@ -560,7 +579,13 @@ def _pipeline_model_at(path: LogicalPath) -> type[BaseModel]:
         return PipelineFile
     if path[:2] == ("pipeline", "params"):
         return ParamSettings
+    if path == ("defaults",):
+        return TaskDefaults
     return PipelineSettings if path == ("pipeline",) else TaskSettings
+
+
+def _project_model_at(path: LogicalPath) -> type[BaseModel]:
+    return ProjectDefaults if path == ("defaults",) else ProjectFile
 
 
 Model = TypeVar("Model", bound=BaseModel)

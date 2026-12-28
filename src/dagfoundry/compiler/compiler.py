@@ -8,6 +8,7 @@ from typing import Any
 
 from dagfoundry.compiler.discovery import discover_files
 from dagfoundry.compiler.freeze import build_model, build_source_map
+from dagfoundry.compiler.inheritance import DefaultsLayer, apply_defaults
 from dagfoundry.compiler.project import PROJECT_FILE, Project, ProjectFinder
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, Severity
 from dagfoundry.core.models import PipelineSpec, SourceMap
@@ -80,15 +81,15 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
         if file.name == PROJECT_FILE and os.path.isfile(file):
             continue
         source = parse_yaml(file, collector)
-        content = None if source is None else check_pipeline_file(source, collector)
-        if content is not None:
+        checked_file = None if source is None else check_pipeline_file(source, collector)
+        if checked_file is not None:
             catalog = (*BUILTIN_OPERATIONS, *project.operations)
-            check_dependencies(content, collector, catalog)
+            check_dependencies(checked_file, collector, catalog)
             check_operations(
-                content, catalog, project.callables, collector, classes=project.classes
+                checked_file, catalog, project.callables, collector, classes=project.classes
             )
-            checked.append((file, content, project, catalog))
-    check_duplicate_dag_ids([content for _, content, _, _ in checked], collector)
+            checked.append((file, checked_file, project, catalog))
+    check_duplicate_dag_ids([checked_file for _, checked_file, _, _ in checked], collector)
 
     # A duplicate DAG ID is reported once, but it is an error in each of its files.
     broken: set[str] = set()
@@ -96,21 +97,27 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
         if diagnostic.severity is Severity.ERROR:
             broken.add(diagnostic.location.file)
             broken.update(place.location.file for place in diagnostic.related)
-    pipelines = [
-        CompiledPipeline(
-            file=file,
-            model=(model := build_model(content.content, catalog)),
-            source_map=build_source_map(model.dag_id, content.source),
-            callables=project.callables,
-            operations=project.operations,
-            container_runtime=project.container_runtime,
-            classes=project.classes,
+    pipelines = []
+    for file, checked_file, project, catalog in checked:
+        content, source = checked_file.content, checked_file.source
+        if source.file in broken or content is None or project.callables is None:
+            continue
+        layers = [DefaultsLayer(content.defaults, source)]
+        if project.defaults is not None:
+            layers.insert(0, project.defaults)
+        content, origins = apply_defaults(content, layers)
+        model = build_model(content, catalog)
+        pipelines.append(
+            CompiledPipeline(
+                file=file,
+                model=model,
+                source_map=build_source_map(model.dag_id, source, origins),
+                callables=project.callables,
+                operations=project.operations,
+                container_runtime=project.container_runtime,
+                classes=project.classes,
+            )
         )
-        for file, content, project, catalog in checked
-        if content.source.file not in broken
-        and content.content is not None
-        and project.callables is not None
-    ]
     return Compilation(
         pipelines=tuple(sorted(pipelines, key=lambda pipeline: pipeline.model.dag_id)),
         diagnostics=collector.diagnostics,

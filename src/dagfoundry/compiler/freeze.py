@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from typing import Any
 
+from dagfoundry.compiler.inheritance import Origins
 from dagfoundry.core.diagnostics import SourceLocation
 from dagfoundry.core.models import (
     TASK_SETTINGS,
@@ -21,7 +22,7 @@ from dagfoundry.validation.schema import PipelineFile, ScheduleSettings, TaskSet
 
 
 def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> PipelineSpec:
-    """Build the model of a file that has passed every check."""
+    """Build the model of a file that has passed every check and has its defaults applied."""
     settings = content.pipeline
     schedule: str | ScheduleSpec | None
     if isinstance(settings.schedule, ScheduleSettings):
@@ -95,8 +96,11 @@ def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]
     )
 
 
-def build_source_map(dag_id: str, source: ParsedFile) -> SourceMap:
-    """Return where each field is written, by pipeline, task and path."""
+def build_source_map(dag_id: str, source: ParsedFile, inherited: Origins) -> SourceMap:
+    """Return where each field is written, by pipeline, task and path.
+
+    An inherited setting is a field of the task, with a location in a `defaults` block.
+    """
     result: dict[FieldKey, SourceLocation] = {}
     for path in source.value_locations:
         match path:
@@ -107,4 +111,6 @@ def build_source_map(dag_id: str, source: ParsedFile) -> SourceMap:
             case _:
                 continue
         result[key] = source.locate(path)
+    for (task_id, name), location in inherited.items():
+        result[FieldKey(dag_id, task_id, (name,))] = location
     return result

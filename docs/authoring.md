@@ -49,7 +49,7 @@ order_ingestion      orders    → extract → validate → load → fact_orders
 
 The table names are parameters, not additional tasks. Only the three middle steps become Airflow tasks. In this example, `database.extract@1` and `quality.validate@1` must both declare a named `records` output. The binding `{from: extract, output: records}` transfers a reference and adds a dependency.
 
-Proposed precedence from lowest to highest is project defaults, template defaults, pipeline values and the selected environment profile. Resolve required template arguments before applying overrides. Merge task mappings by ID and replace lists unless a field explicitly defines a different rule. An explicit empty list clears that list. A change in operation must not inherit incompatible fields from the previous operation. Recheck the final result against policy after all overrides.
+[Defaults for task settings](schema.md#defaults) already work in the project file and in a pipeline file. With templates, the proposed precedence from lowest to highest is project defaults, template defaults, pipeline values and the selected environment profile. Resolve required template arguments before applying overrides. Merge task mappings by ID and replace lists unless a field explicitly defines a different rule. An explicit empty list clears that list. A change in operation must not inherit incompatible fields from the previous operation. Recheck the final result against policy after all overrides.
 
 ### Validate before importing Airflow
 
