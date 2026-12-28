@@ -38,7 +38,7 @@ def test_a_schedule_that_can_work_has_no_problem(schedule: str) -> None:
     ("schedule", "message", "suggestion"),
     [
         ("@dialy", 'Unknown schedule preset "@dialy".', 'Did you mean "@daily"?'),
-        ("@continuous", 'Unknown schedule preset "@continuous".', "Use @once, @hourly, "),
+        ("@never", 'Unknown schedule preset "@never".', "Use @once, @continuous, @hourly, "),
         ("daily", '"daily" is not a schedule.', "Use five cron fields"),
         ("", '"" is not a schedule.', "Use five cron fields"),
         ("0 2 * *", '"0 2 * *" is not a schedule.', "Use five cron fields"),

@@ -171,3 +171,30 @@ def test_a_plan_holds_only_the_settings_that_are_set(tmp_path: Path) -> None:
     }
     # The same duration in another form is no change.
     assert task_of("    retry_delay: 60m\n") == task_of("    retry_delay: PT1H\n")
+
+
+def test_a_plan_holds_only_the_pipeline_settings_that_are_not_the_default(tmp_path: Path) -> None:
+    def plan(settings: str, schedule: str = '"@daily"') -> str:
+        content = ORIGINAL.replace('  schedule: "@daily"\n', f"  schedule: {schedule}\n{settings}")
+        return plan_of(tmp_path / "a.yaml", content)
+
+    defaults = "  max_active_runs: 16\n  is_paused_upon_creation: true\n  params: {}\n"
+    assert plan(defaults) == EXPECTED
+    pipeline = json.loads(
+        plan(
+            "  end_date: 2026-12-31\n"
+            "  dagrun_timeout: 90m\n"
+            "  params:\n    b: {type: integer, default: null}\n    a: {type: string}\n",
+            schedule="null",
+        )
+    )["pipelines"][0]
+    assert list(pipeline)[-4:] == ["end_date", "dagrun_timeout", "params", "tasks"]
+    assert pipeline["end_date"] == "2026-12-31"
+    assert pipeline["dagrun_timeout"] == "1h30m"
+    # The order of the file, which is the order in Airflow's form.
+    assert pipeline["params"] == [
+        {"name": "b", "default": None, "type": "integer"},
+        {"name": "a", "type": "string"},
+    ]
+    continuous = json.loads(plan("", schedule='"@continuous"'))["pipelines"][0]
+    assert continuous["max_active_runs"] == 1

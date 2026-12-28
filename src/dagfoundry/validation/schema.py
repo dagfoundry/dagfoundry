@@ -8,13 +8,23 @@ from datetime import date, timedelta
 from functools import cache
 from typing import Annotated, Any, TypeVar
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+)
 from pydantic_core import ErrorDetails, PydanticCustomError
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
 from dagfoundry.core.duration import parse_duration
+from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX_ACTIVE_TASKS
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
+from dagfoundry.registry.operations import json_problems
 from dagfoundry.validation.schedule import schedule_problem, timetable_schedule_problem
 
 SCHEMA_VERSION = 1
@@ -42,6 +52,17 @@ _MAX_INTEGER = 2**31 - 1
 _MAX_NAME = 256
 # Airflow adds a delay to the current time, which fails past the year 9999.
 _MAX_DURATION = timedelta(days=36500)
+
+# The types of a param, by the names that JSON Schema and Airflow use.
+PARAM_TYPES: Mapping[str, tuple[type, ...]] = {
+    "string": (str,),
+    "integer": (int,),
+    "number": (int, float),
+    "boolean": (bool,),
+    "array": (list,),
+    "object": (dict,),
+}
+_NUMERIC_TYPES = ("integer", "number")
 
 # What each Pydantic type error expected to find.
 _EXPECTED_TYPES = {
@@ -200,9 +221,110 @@ def _check_name(value: str) -> str:
     return value
 
 
+def _check_end_date(value: date, info: ValidationInfo) -> date:
+    start_date = info.data.get("start_date")
+    if start_date is not None and value < start_date:
+        raise invalid_value(
+            f"The end date {value} is before the start date {start_date}.", "Use a later date."
+        )
+    return value
+
+
+def _check_active_runs(value: int, info: ValidationInfo) -> int:
+    if info.data.get("schedule") == "@continuous" and value != 1:
+        raise invalid_value(
+            f'The schedule "@continuous" allows one active run, found {value}.',
+            "Write 1, or remove the field.",
+        )
+    return value
+
+
+def _check_param_type(value: str) -> str:
+    if value not in PARAM_TYPES:
+        quoted = [f'"{name}"' for name in PARAM_TYPES]
+        raise invalid_value(
+            f'Unknown param type "{value}".',
+            did_you_mean(closest(value, PARAM_TYPES)) or f"Use {one_of(quoted)}.",
+        )
+    return value
+
+
+def _check_param_value(value: object, type_: str) -> None:
+    """Refuse a value that a param of a type cannot have."""
+    is_type = isinstance(value, PARAM_TYPES[type_])
+    if not is_type or (isinstance(value, bool) and type_ != "boolean"):
+        raise invalid_value(
+            f"Expected {with_article(type_)}, found {with_article(type_name(value))}.",
+            _type_suggestion(type_, value),
+        )
+    for problem in json_problems(value):
+        where = "".join(f"[{part!r}]" for part in problem.path)
+        raise invalid_value(
+            f"Expected {with_article(str(problem.expected))}, "
+            f"found {with_article(str(problem.found))}{f' at {where}' if where else ''}."
+        )
+
+
+def _check_allowed_values(values: list[Any], info: ValidationInfo) -> list[Any]:
+    type_ = info.data.get("type")
+    if type_ is None:
+        return values
+    if type_ not in ("string", *_NUMERIC_TYPES):
+        raise invalid_value(
+            f'A param of type "{type_}" cannot have a list of allowed values.', "Remove the field."
+        )
+    if not values:
+        raise invalid_value("The list is empty.", "Add a value, or remove the field.")
+    for value in values:
+        _check_param_value(value, type_)
+    return values
+
+
+def _check_limit(value: object, info: ValidationInfo) -> object:
+    if value is None:
+        raise PydanticCustomError("float_type", "null")
+    type_ = info.data.get("type")
+    if type_ is None:
+        return value
+    if type_ not in _NUMERIC_TYPES:
+        raise invalid_value(
+            f'A param of type "{type_}" cannot have a {info.field_name}.', "Remove the field."
+        )
+    _check_param_value(value, type_)
+    minimum = info.data.get("minimum")
+    if info.field_name == "maximum" and minimum is not None and minimum > value:
+        raise invalid_value(f"The maximum {value} is below the minimum {minimum}.")
+    return value
+
+
+def _check_default(value: Any, info: ValidationInfo) -> Any:
+    type_ = info.data.get("type")
+    # A default of null makes the param optional.
+    if type_ is None or value is None:
+        return value
+    _check_param_value(value, type_)
+    allowed = info.data.get("enum")
+    if allowed is not None and value not in allowed:
+        raise invalid_value(
+            f'The default {_quoted(value)} is not in "enum".',
+            f"Use {one_of(map(_quoted, allowed))}.",
+        )
+    minimum, maximum = info.data.get("minimum"), info.data.get("maximum")
+    if minimum is not None and value < minimum:
+        raise invalid_value(f"The default {value} is below the minimum {minimum}.")
+    if maximum is not None and value > maximum:
+        raise invalid_value(f"The default {value} is above the maximum {maximum}.")
+    return value
+
+
+def _quoted(value: object) -> str:
+    return f'"{value}"' if isinstance(value, str) else str(value)
+
+
 _Duration = Annotated[timedelta, BeforeValidator(_read_duration)]
 _PositiveInteger = Annotated[int, Field(ge=1, le=_MAX_INTEGER)]
 _Name = Annotated[str, AfterValidator(_check_name)]
+_Timeout = Annotated[_Duration, AfterValidator(_check_timeout)]
 
 
 class StrictFields(BaseModel):
@@ -218,6 +340,19 @@ class ScheduleSettings(StrictFields):
     parameters: dict[str, Any] = {}
 
 
+class ParamSettings(StrictFields):
+    """The fields of one param. Each check can use the fields above it."""
+
+    type: Annotated[str, AfterValidator(_check_param_type)]
+    enum: Annotated[
+        Annotated[list[Any], AfterValidator(_check_allowed_values)] | None, _not_null("list")
+    ] = None
+    minimum: Annotated[Any, AfterValidator(_check_limit)] = None
+    maximum: Annotated[Any, AfterValidator(_check_limit)] = None
+    default: Annotated[Any, AfterValidator(_check_default)] = None
+    description: Annotated[str | None, _not_null("string")] = None
+
+
 class PipelineSettings(StrictFields):
     """The fields under `pipeline`."""
 
@@ -228,6 +363,21 @@ class PipelineSettings(StrictFields):
     catchup: bool = False
     owner: Annotated[str | None, _not_null("string")] = None
     tags: list[Annotated[str, AfterValidator(_check_tag)]] = []
+    description: Annotated[str | None, _not_null("string")] = None
+    doc_md: Annotated[str | None, _not_null("string")] = None
+    end_date: Annotated[
+        Annotated[date, BeforeValidator(_read_date), AfterValidator(_check_end_date)] | None,
+        _not_null("date"),
+    ] = None
+    max_active_runs: Annotated[_PositiveInteger, AfterValidator(_check_active_runs)] = (
+        MAX_ACTIVE_RUNS
+    )
+    max_active_tasks: _PositiveInteger = MAX_ACTIVE_TASKS
+    dagrun_timeout: Annotated[_Timeout | None, _not_null("duration")] = None
+    is_paused_upon_creation: bool = IS_PAUSED_UPON_CREATION
+    params: dict[
+        Annotated[str, _identifier("param name", r"[\w-]{1,250}", '"_" and "-"')], ParamSettings
+    ] = {}
 
 
 class TaskSettings(StrictFields):
@@ -244,9 +394,7 @@ class TaskSettings(StrictFields):
         | None,
         _not_null("float"),
     ] = None
-    execution_timeout: Annotated[
-        Annotated[_Duration, AfterValidator(_check_timeout)] | None, _not_null("duration")
-    ] = None
+    execution_timeout: Annotated[_Timeout | None, _not_null("duration")] = None
     trigger_rule: Annotated[
         Annotated[str, AfterValidator(_check_trigger_rule)] | None, _not_null("string")
     ] = None
@@ -330,6 +478,8 @@ def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> C
             value = value[segment]
         return value
 
+    if _check_required_params(source, usable, collector):
+        content = None
     tasks = source.data.get("tasks")
     return CheckedFile(
         source,
@@ -345,6 +495,37 @@ def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> C
             for task_id in (tasks if isinstance(tasks, dict) else {})
         },
     )
+
+
+def _check_required_params(
+    source: ParsedFile, usable: Callable[..., Any], collector: DiagnosticCollector
+) -> bool:
+    """Report each param without a default in a pipeline with a schedule, if there are any.
+
+    Nobody can fill in the param of a scheduled run, and Airflow refuses to load the DAG.
+    """
+    data: Any = source.data
+    pipeline = data.get("pipeline")
+    params = pipeline.get("params") if isinstance(pipeline, dict) else None
+    # None also stands for a schedule with a problem.
+    if not isinstance(params, dict) or usable(("pipeline", "schedule")) is None:
+        return False
+    found = False
+    for name in params:
+        path = ("pipeline", "params", name)
+        param = usable(path)
+        if param is not None and "default" not in param:
+            found = True
+            collector.add(
+                Diagnostic(
+                    code="DF008",
+                    location=source.locate(path),
+                    path=path,
+                    message=f'Param "{name}" has no default, and the pipeline has a schedule.',
+                    suggestion='Add a "default". It can be null.',
+                )
+            )
+    return found
 
 
 def check_project_file(source: ParsedFile, collector: DiagnosticCollector) -> ProjectFile | None:
@@ -377,6 +558,8 @@ def _has_known_version(source: ParsedFile, collector: DiagnosticCollector) -> bo
 def _pipeline_model_at(path: LogicalPath) -> type[BaseModel]:
     if not path:
         return PipelineFile
+    if path[:2] == ("pipeline", "params"):
+        return ParamSettings
     return PipelineSettings if path == ("pipeline",) else TaskSettings
 
 

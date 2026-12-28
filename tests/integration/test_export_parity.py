@@ -36,6 +36,18 @@ pipeline:
   start_date: "2026-01-01"
   timezone: Europe/Paris
   tags: [orders, daily]
+  description: Loads the orders.
+  # Airflow would open a file with this name.
+  doc_md: See marker.md
+  end_date: "2026-12-31"
+  max_active_runs: 2
+  max_active_tasks: 5
+  dagrun_timeout: 1h30m
+  is_paused_upon_creation: false
+  params:
+    size: {type: integer, minimum: 1, maximum: 9, default: 5, description: Rows.}
+    region: {type: string, enum: [eu, us], default: null}
+    filters: {type: object, default: {a: [1, null]}}
 tasks:
   start:
     uses: empty.run@1
@@ -274,6 +286,17 @@ def test_an_exported_dag_is_stored_like_the_dag_of_the_factory(project: Path) ->
         assert report.sections == ["totals", {"name": "late", "limit": 1.5}]
         assert report.title is None
         assert (wait.poke_interval, wait.mode, wait.retries) == (30, "reschedule", 4)
+
+
+@pytest.mark.parametrize("schedule", ['"@continuous"', '"@once"', "null"])
+def test_the_presets_of_an_exported_dag_are_the_same(project: Path, schedule: str) -> None:
+    text = ORDERS.replace('"30 6 * * 1-5"', schedule).replace(
+        "max_active_runs: 2", "catchup: false"
+    )
+    write(project / "pipelines/orders.yaml", text)
+    built, exported = both(project, "orders")
+    assert stored(exported) == stored(built)
+    assert built.max_active_runs == (1 if "continuous" in schedule else 16)
 
 
 def test_the_shell_tasks_of_an_exported_dag_do_the_same(project: Path) -> None:

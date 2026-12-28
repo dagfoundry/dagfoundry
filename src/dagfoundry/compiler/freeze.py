@@ -8,6 +8,7 @@ from dagfoundry.core.models import (
     TASK_SETTINGS,
     FieldKey,
     OutputRef,
+    ParamSpec,
     PipelineSpec,
     ScheduleSpec,
     SourceMap,
@@ -30,6 +31,8 @@ def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> P
         )
     else:
         schedule = settings.schedule
+    # Airflow allows no more than one run at a time with this schedule.
+    max_active_runs = 1 if schedule == "@continuous" else settings.max_active_runs
     return PipelineSpec(
         dag_id=settings.name,
         schedule=schedule,
@@ -41,6 +44,17 @@ def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> P
         tasks=tuple(
             _build_task(task_id, content.tasks[task_id], catalog)
             for task_id in sorted(content.tasks)
+        ),
+        description=settings.description,
+        doc_md=settings.doc_md,
+        end_date=settings.end_date,
+        max_active_runs=max_active_runs,
+        max_active_tasks=settings.max_active_tasks,
+        dagrun_timeout=settings.dagrun_timeout,
+        is_paused_upon_creation=settings.is_paused_upon_creation,
+        params=tuple(
+            ParamSpec(name, freeze_mapping(param.model_dump(exclude_unset=True)))
+            for name, param in settings.params.items()
         ),
     )
 

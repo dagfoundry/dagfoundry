@@ -87,8 +87,36 @@ class ScheduleSpec:
 
 
 @dataclass(frozen=True)
+class ParamSpec:
+    """One param of a pipeline. The definition holds the fields that the file sets."""
+
+    name: str
+    definition: ObjectValue
+
+    @property
+    def arguments(self) -> dict[str, object]:
+        """The arguments of the Airflow Param. A default of null makes the param optional."""
+        arguments = {name: thaw_value(value) for name, value in self.definition.fields}
+        if "default" in arguments and arguments["default"] is None:
+            arguments["type"] = ["null", arguments["type"]]
+            values = arguments.get("enum")
+            if isinstance(values, list):
+                arguments["enum"] = [*values, None]
+        return arguments
+
+
+# What Airflow ships with. An installation can change its own defaults, and then the same file
+# would behave differently there.
+MAX_ACTIVE_RUNS = 16
+MAX_ACTIVE_TASKS = 16
+IS_PAUSED_UPON_CREATION = True
+
+
+@dataclass(frozen=True)
 class PipelineSpec:
     """One pipeline. Tasks, dependencies and tags are sorted, because their order means nothing.
+
+    Params keep the order of the file, which is the order in Airflow's trigger form.
 
     Python counts 1, 1.0 and True as equal, so compare the canonical plan of two models to find
     a change from one of these to another.
@@ -102,6 +130,23 @@ class PipelineSpec:
     owner: str | None
     tags: tuple[str, ...]
     tasks: tuple[TaskSpec, ...]
+    description: str | None = None
+    doc_md: str | None = None
+    end_date: date | None = None
+    max_active_runs: int = MAX_ACTIVE_RUNS
+    max_active_tasks: int = MAX_ACTIVE_TASKS
+    dagrun_timeout: timedelta | None = None
+    is_paused_upon_creation: bool = IS_PAUSED_UPON_CREATION
+    params: tuple[ParamSpec, ...] = ()
+
+    @property
+    def doc_text(self) -> str | None:
+        """The notes as Airflow must get them.
+
+        Airflow opens a file when the text ends like the name of one. A space prevents that.
+        """
+        text = self.doc_md
+        return f"{text} " if text is not None and text.endswith(".md") else text
 
 
 @dataclass(frozen=True)

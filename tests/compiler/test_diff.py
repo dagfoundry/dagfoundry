@@ -567,3 +567,45 @@ def test_a_changed_task_setting_is_a_change_of_its_task(tmp_path: Path) -> None:
     assert _task_changes(base, proposed) == {
         "publish": [("execution_timeout", "1h", "2h"), ("pool", None, "warehouse")]
     }
+
+
+def test_pipeline_settings_and_params_are_compared_one_by_one(tmp_path: Path) -> None:
+    def project(name: str, settings: str) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "a.yaml").write_text(
+            "version: 1\npipeline:\n  name: a\n  schedule: null\n  start_date: 2026-01-01\n"
+            f"{settings}tasks: {{t: {{uses: empty.run@1}}}}\n",
+            encoding="utf-8",
+        )
+        return folder
+
+    base = project(
+        "base",
+        "  dagrun_timeout: 60m\n"
+        "  params:\n    size: {type: integer, default: 1}\n    old: {type: string}\n",
+    )
+    proposed = project(
+        "proposed",
+        "  dagrun_timeout: 1h\n  max_active_runs: 1\n  max_active_tasks: 16\n"
+        "  params:\n    new: {type: string}\n    size: {type: integer, default: 2}\n",
+    )
+    reordered = project(
+        "reordered",
+        "  dagrun_timeout: 1h\n  max_active_runs: 1\n"
+        "  params:\n    size: {type: integer, default: 2}\n    new: {type: string}\n",
+    )
+
+    def changes(before: Path, after: Path) -> list[tuple[str, Any, Any]]:
+        diff = compare_paths([before], [after]).diff
+        assert diff is not None
+        (dag,) = diff.modified_dags
+        return [(change.field, change.before, change.after) for change in dag.pipeline_changes]
+
+    assert changes(base, proposed) == [
+        ("max_active_runs", 16, 1),
+        ("params.new", None, {"type": "string"}),
+        ("params.old", {"type": "string"}, None),
+        ("params.size", {"default": 1, "type": "integer"}, {"default": 2, "type": "integer"}),
+    ]
+    assert changes(proposed, reordered) == [("params_order", ["new", "size"], ["size", "new"])]

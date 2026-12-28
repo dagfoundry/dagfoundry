@@ -6,7 +6,7 @@ This page lists every field that a pipeline file and the project file can contai
 
 ## A complete file
 
-One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which does not use `retries` or the other [task settings](#task-settings).
+One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which leaves out most of the optional fields.
 
 ```yaml
 version: 1
@@ -55,27 +55,68 @@ Each file is read once, even if it is reached in more than one way. Files are al
 | `name` | string | Yes | | `customer_pipeline` | The Airflow DAG ID. It must be unique across all the files checked together |
 | `schedule` | string, mapping or null | Yes | | `"0 2 * * *"` | When the DAG runs. See [Schedule](#schedule) |
 | `start_date` | date | Yes | | `"2026-01-01"` | The first day the DAG can run, written as `YYYY-MM-DD`. It means midnight in `timezone` |
-| `timezone` | string | No | `UTC` | `Europe/Paris` | An IANA time zone name. It applies to `schedule` and `start_date` |
+| `timezone` | string | No | `UTC` | `Europe/Paris` | An IANA time zone name. It applies to `schedule`, `start_date` and `end_date` |
 | `catchup` | boolean | No | `false` | `true` | Whether Airflow creates the runs missed since `start_date` |
 | `owner` | string | No | None | `data-engineering` | The team or person responsible for the DAG |
 | `tags` | list of strings | No | `[]` | `[customers, ingestion]` | Labels for finding the DAG in Airflow. Each can have up to 100 characters. Their order has no meaning |
+| `description` | string | No | None | `Loads the orders of the day.` | A short text that Airflow shows next to the DAG |
+| `doc_md` | string | No | None | `Ask the sales team before a rerun.` | Notes on the DAG in Markdown, which Airflow shows. It is always text, never the path of a file |
+| `end_date` | date | No | None | `"2026-12-31"` | When the DAG stops, written like `start_date` and not before it. It means midnight at the start of that day in `timezone`, as in Airflow, so a run due later that day does not start |
+| `max_active_runs` | integer | No | `16`, or `1` with `@continuous` | `1` | How many runs of the DAG can be active at once. 1 or more |
+| `max_active_tasks` | integer | No | `16` | `4` | How many tasks can run at once in each run of the DAG. 1 or more |
+| `dagrun_timeout` | [duration](#durations) | No | None | `2h` | How long a run can take before Airflow fails it. Longer than zero |
+| `is_paused_upon_creation` | boolean | No | `true` | `false` | Whether the DAG is paused when Airflow first sees it. A later change has no effect on a DAG that Airflow already knows |
+| `params` | mapping of param name to param | No | `{}` | `{region: {type: string, default: eu}}` | Values that a person can set when triggering the DAG. See [Params](#params) |
 
 `name` can contain ASCII letters, digits, underscores, hyphens and dots, up to 250 characters.
 
-The defaults for `timezone` and `catchup` are fixed here. Airflow can change its own defaults per installation, which would let the same file behave differently in two environments.
+The defaults for `timezone`, `catchup`, `max_active_runs`, `max_active_tasks` and `is_paused_upon_creation` are fixed here. Airflow can change its own defaults per installation, which would let the same file behave differently in two environments. The last three are the values that Airflow ships with. If your installation uses other ones, set the fields in the file.
 
 ### Schedule
 
 | Value | Example | Meaning |
 | --- | --- | --- |
 | Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week. Numbers are checked offline. Names such as `MON` are left for Airflow to check |
-| Preset | `"@daily"` | One of `@once`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
+| Preset | `"@daily"` | One of `@once`, `@continuous`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
 | Exchange timetable | `{uses: exchange.nyse@1, with: {delay_minutes: 15}}` | `exchange.nyse@1` (`NYSETimetable`) or `exchange.nse@1` (`NSETimetable`). Uses the pipeline's `timezone` |
 | Null | `null` | Never runs on its own. Someone or something has to trigger it |
 
 `schedule` is required so that a pipeline never stops running because a line was left out. Write `schedule: null` for a pipeline that is only triggered manually.
 
-Airflow's `@continuous` preset is not supported. It also needs a limit of one active run, and this version has no field for that.
+`@continuous` starts a new run as soon as the previous one ends. It allows one active run, so `max_active_runs` is 1 and any other number is an error.
+
+### Params
+
+Each key under `params` is the name of a param. It can contain ASCII letters, digits, underscores and hyphens. Airflow shows the params in its trigger form, in the order of the file. Tasks read them in templates, such as `{{ params.region }}`.
+
+```yaml
+pipeline:
+  name: orders
+  schedule: "@daily"
+  start_date: "2026-01-01"
+  params:
+    region:
+      type: string
+      enum: [eu, us]
+      default: eu
+      description: Which orders to load.
+    batch_size:
+      type: integer
+      minimum: 1
+      maximum: 5000
+      default: 500
+```
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `type` | string | Yes | | `integer` | One of `string`, `integer`, `number`, `boolean`, `array` and `object` |
+| `enum` | list of values | No | Every value is allowed | `[10, 20]` | The values to choose from. Only for `string`, `integer` and `number` |
+| `minimum` | number | No | No limit | `1` | The lowest value. Only for `integer` and `number` |
+| `maximum` | number | No | No limit | `100` | The highest value. Only for `integer` and `number` |
+| `default` | value of the type, or null | No | A person has to give a value | `10` | The value of a scheduled run, and the first value in the form. Null makes the param optional |
+| `description` | string | No | None | `Rows in each batch.` | A help text for the form |
+
+A param without a `default` is only possible with `schedule: null`, because nobody can fill in the form of a scheduled run. The default has to satisfy the other fields. The types are strict, so an `integer` cannot be `5.0`.
 
 ## Tasks
 
@@ -87,9 +128,9 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
 | `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
-| `retry_delay` | duration | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
+| `retry_delay` | [duration](#durations) | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
 | `retry_exponential_backoff` | number | No | Airflow's own default | `2` | What the delay is multiplied by after each retry. 0 or more. `0` and `1` keep it the same |
-| `execution_timeout` | duration | No | Airflow's own default | `1h30m` | How long one try can run before Airflow fails it. Longer than zero |
+| `execution_timeout` | [duration](#durations) | No | Airflow's own default | `1h30m` | How long one try can run before Airflow fails it. Longer than zero |
 | `trigger_rule` | string | No | Airflow's own default | `all_done` | Which results of the tasks in `needs` let this one start. See [Trigger rules](#trigger-rules) |
 | `pool` | string | No | Airflow's own default | `warehouse` | The Airflow pool that limits how many tasks run at once. Up to 256 characters |
 | `pool_slots` | integer | No | Airflow's own default | `2` | How many slots of the pool the task takes. 1 or more |
@@ -120,7 +161,9 @@ tasks:
 
 A setting that you leave out keeps the default of the operator or of the Airflow installation, which can differ between environments. Offline checks cannot tell whether a pool or a queue exists.
 
-A **duration** has whole numbers in one of the two forms that [Airflow's own YAML format](https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/yaml-dags.html) accepts.
+### Durations
+
+A duration has whole numbers in one of the two forms that [Airflow's own YAML format](https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/yaml-dags.html) accepts.
 
 - The short form has weeks, days, hours, minutes and seconds, in that order: `5m`, `1h30m`, `2d`.
 - The ISO 8601 form is the same without years and months: `PT5M`, `PT1H30M`, `P2D`.
@@ -179,7 +222,7 @@ DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file
 - A repeated key in the same mapping is an error, even when both values are equal.
 - Values are not converted. `catchup: "false"` is an error because the value is a string, and `version: "1"` is an error for the same reason.
 - `start_date` can be written with or without quotes. Both forms mean the same day.
-- Only `schedule` accepts null. Leave out any other optional field to get its default.
+- Only `schedule` and the `default` of a param accept null. Leave out any other optional field to get its default.
 
 ## Not in this version
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
-from dagfoundry.compiler.planner import PLAN_VERSION, render_plan
+from dagfoundry.compiler.planner import PIPELINE_DEFAULTS, PLAN_VERSION, render_plan
 from dagfoundry.core.diagnostics import Diagnostic
 from dagfoundry.core.models import TASK_SETTINGS
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
@@ -287,6 +287,8 @@ _PIPELINE_FIELDS = (
     "catchup",
     "owner",
     "tags",
+    # Params are compared one by one.
+    *(name for name in PIPELINE_DEFAULTS if name != "params"),
 )
 _TASK_FIELDS = (
     "operation",
@@ -308,10 +310,12 @@ def _diff_single_dag(
 ) -> DagDiff:
     pipeline_changes: list[FieldChange] = []
     for field_name in _PIPELINE_FIELDS:
-        before = base.get(field_name)
-        after = proposed.get(field_name)
+        default = PIPELINE_DEFAULTS.get(field_name)
+        before = base.get(field_name, default)
+        after = proposed.get(field_name, default)
         if not _strict_equal(before, after):
             pipeline_changes.append(FieldChange(field_name, before, after))
+    pipeline_changes.extend(_param_changes(base, proposed))
     runtime_changes = _runtime_changes(base, proposed)
     pipeline_changes.extend(runtime_changes)
 
@@ -352,6 +356,23 @@ def _diff_single_dag(
         modified_tasks=tuple(modified_tasks),
         downstream_review=downstream_review,
     )
+
+
+def _param_changes(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> Iterator[FieldChange]:
+    """Compare the params of two revisions of a pipeline, one change per param."""
+    before, after = (
+        {
+            param["name"]: {name: value for name, value in param.items() if name != "name"}
+            for param in side.get("params", ())
+        }
+        for side in (base, proposed)
+    )
+    for name in sorted(before.keys() | after.keys()):
+        if not _strict_equal(before.get(name), after.get(name)):
+            yield FieldChange(f"params.{name}", before.get(name), after.get(name))
+    # The trigger form shows the params in this order.
+    if before.keys() == after.keys() and list(before) != list(after):
+        yield FieldChange("params_order", list(before), list(after))
 
 
 def _runtime_changes(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> list[FieldChange]:

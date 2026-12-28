@@ -7,7 +7,16 @@ from typing import Any
 
 from dagfoundry.core.wording import closest, did_you_mean, one_of
 
-PRESETS = ("@once", "@hourly", "@daily", "@weekly", "@monthly", "@quarterly", "@yearly")
+PRESETS = (
+    "@once",
+    "@continuous",
+    "@hourly",
+    "@daily",
+    "@weekly",
+    "@monthly",
+    "@quarterly",
+    "@yearly",
+)
 
 TIMETABLE_PARAMETERS: Mapping[str, frozenset[str]] = {
     "exchange.nyse@1": frozenset(

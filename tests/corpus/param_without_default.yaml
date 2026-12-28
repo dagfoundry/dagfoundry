@@ -1,0 +1,11 @@
+# expect: DF008 9:5 pipeline.params.region
+version: 1
+pipeline:
+  name: param_without_default
+  schedule: "@daily"
+  start_date: "2026-01-01"
+  params:
+    size: {type: integer, default: 5}
+    region: {type: string}
+tasks:
+  t: {uses: empty.run@1}
