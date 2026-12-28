@@ -91,11 +91,30 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
 
+### Pass an output to another task
+
+The inputs of a container operation take the output of an earlier task. This also makes the task wait for that one, so it needs no `needs` entry.
+
+```yaml
+tasks:
+  extract:
+    uses: database.extract@1
+    bindings: {source: customers_read}
+    with: {table: customers}
+
+  validate:
+    uses: quality.validate@1
+    with:
+      records: {from: extract, output: records}
+```
+
+The operations and their inputs come from the files listed under [`catalogs`](#project-file). Built-in operations such as `shell.run@1` have no inputs, so a reference there is an error.
+
 A task cannot need itself, and tasks cannot need each other in a loop.
 
 ## Project file
 
-A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. For now that is the list of Python callables that a [`python.call@1`](operations.md) task can name.
+A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the Python callables that a [`python.call@1`](operations.md) task can name, and the catalogs and runtime settings for container operations.
 
 ```yaml
 version: 1
@@ -111,7 +130,7 @@ callables:
 | `catalogs` | list of strings | No | `[]` | `[catalog.json]` | Paths to container ETL operation catalog files exported by `dagfoundry-container catalog`, relative to `dagfoundry.yaml` |
 | `container_runtime` | mapping | No | None | `{image: dagfoundry-container:dev, environment: pilot, release: rel-001}` | Deployment runtime settings passed to `DagFoundryDockerOperator` |
 
-DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables needs no such file.
+DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without callables or container operations needs no such file.
 
 ## Rules for every field
 
@@ -129,5 +148,4 @@ These appear in the design documents and examples. Version 1 files reject them u
 | --- | --- |
 | Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
 | Task groups, sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
-| Passing an output to another task with `{from: extract, output: records}` | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments), although the v0.3 [template example](../examples/templates/database_ingestion.yaml) already uses it |
 | Timeouts on a task | Not assigned to a milestone yet |
