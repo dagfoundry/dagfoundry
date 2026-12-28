@@ -1,0 +1,21 @@
+# DAG-level values of the defaults files win over the "default" block.
+default:
+  default_args: {owner: file, email: [a@example.com]}
+  catchup: true
+  max_active_runs: 9
+  max_active_tasks: 4
+  tags: [file]
+  params: {b: file, c: file, nested: {x: 1, y: 2}}
+  schedule: "@daily"
+
+inherits_everything:
+  tasks:
+    t: {operator: a.B}
+
+overrides:
+  default_args: {owner: dag, retries: null}
+  tags: [dag]
+  params: {nested: {y: 3}}
+  schedule: null
+  tasks:
+    - {task_id: t, operator: a.B, retries: 5}

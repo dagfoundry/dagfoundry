@@ -1,0 +1,20 @@
+tags_and_keys:
+  tasks:
+    t:
+      operator: a.B
+      python_callable: !!python/name:os.system ""
+      environment: {1: a}
+      retries: 2
+      retries: 3
+      dependencies: [u]
+    u:
+      operator: !!python/name:a.B ""
+2026:
+  tasks:
+    7: {operator: a.B}
+# expect: DF401 5:24 tags_and_keys.tasks.t.python_callable
+# expect: DF401 6:21 tags_and_keys.tasks.t.environment.1
+# expect: DF004 8:7 tags_and_keys.tasks.t.retries
+# expect: DF401 11:17 tags_and_keys.tasks.u.operator
+# expect: DF008 12:1 2026
+# expect: DF008 14:5 2026.tasks.7

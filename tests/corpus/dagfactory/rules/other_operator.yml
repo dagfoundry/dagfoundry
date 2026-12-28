@@ -1,0 +1,10 @@
+default:
+  tasks:
+    extract: {operator: a.B, command: x}
+    load: {operator: a.B, command: x}
+    flow: {decorator: a.task, python_callable: a.f}
+other_operator:
+  tasks:
+    extract: {operator: a.C, path: y}
+    load: {operator: a.B, command: z}
+    flow: {operator: a.B, command: z}

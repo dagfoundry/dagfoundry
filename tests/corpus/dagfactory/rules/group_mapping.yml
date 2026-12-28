@@ -1,0 +1,9 @@
+default:
+  task_groups:
+    g: {tooltip: default, prefix_group_id: false}
+merges_groups:
+  task_groups:
+    g: {tooltip: own}
+    h: {tooltip: own, parent_group_name: g}
+  tasks:
+    t: {operator: a.B, task_group_name: h}

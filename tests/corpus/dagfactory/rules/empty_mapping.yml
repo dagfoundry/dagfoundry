@@ -1,0 +1,4 @@
+default:
+  tasks:
+    extract: {operator: a.B}
+empty_mapping: {tasks: {}}

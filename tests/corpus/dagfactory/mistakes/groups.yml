@@ -1,0 +1,12 @@
+groups:
+  task_groups:
+    first: {dependencies: [start, unknown_task]}
+    second: {parent_group_name: frist}
+  tasks:
+    start: {operator: a.B}
+    inside: {operator: a.B, task_group_name: thrid}
+    after: {operator: a.B, dependencies: [first]}
+# expect: DF401 2:3 groups.task_groups
+# expect: DF101 3:35 groups.task_groups.first.dependencies[1]
+# expect: DF101 4:33 groups.task_groups.second.parent_group_name
+# expect: DF101 7:46 groups.tasks.inside.task_group_name

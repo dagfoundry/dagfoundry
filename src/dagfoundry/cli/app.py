@@ -11,7 +11,7 @@ from rich.console import Console
 
 from dagfoundry.cli.exit_codes import ExitCode
 from dagfoundry.cli.starter import STARTER_FILES
-from dagfoundry.compiler.compiler import compile_pipelines
+from dagfoundry.compiler.compiler import Compilation, compile_pipelines
 from dagfoundry.compiler.diff import (
     compare_paths,
     render_diff_json,
@@ -20,6 +20,7 @@ from dagfoundry.compiler.diff import (
 )
 from dagfoundry.core.diagnostics import render_json, render_text
 from dagfoundry.exporters.python import ExportError, export_pipelines
+from dagfoundry.migration.dagfactory import DagFactoryReading, read_dag_factory
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -50,6 +51,13 @@ class OutputFormat(StrEnum):
     JSON = "json"
 
 
+class SourceFormat(StrEnum):
+    """What the files of a command are written for."""
+
+    DAGFOUNDRY = "dagfoundry"
+    DAG_FACTORY = "dag-factory"
+
+
 class PlanFormat(StrEnum):
     """Output format for `dagfoundry plan`."""
 
@@ -66,9 +74,29 @@ def validate(
     output_format: Annotated[
         OutputFormat, typer.Option("--format", help="Text for people or JSON for tools.")
     ] = OutputFormat.TEXT,
+    source_format: Annotated[
+        SourceFormat, typer.Option("--from", help="The tool that the files are written for.")
+    ] = SourceFormat.DAGFOUNDRY,
+    defaults_folder: Annotated[
+        Path | None,
+        typer.Option(
+            help="For dag-factory: its defaults_config_path, where the search for defaults.yml "
+            "ends. By default this is the folder that is checked.",
+        ),
+    ] = None,
 ) -> None:
     """Check pipeline files without Airflow, and report every error in them."""
-    result = compile_pipelines(paths)
+    result: Compilation | DagFactoryReading
+    if source_format is SourceFormat.DAG_FACTORY:
+        if defaults_folder is not None and not defaults_folder.is_dir():
+            raise typer.BadParameter(
+                f"{defaults_folder} is not a folder.", param_hint="--defaults-folder"
+            )
+        result = read_dag_factory(paths, defaults_folder)
+    elif defaults_folder is not None:
+        raise typer.BadParameter("It needs --from dag-factory.", param_hint="--defaults-folder")
+    else:
+        result = compile_pipelines(paths)
     if output_format is OutputFormat.JSON:
         # Bytes, so that a pipe on Windows gets UTF-8 too.
         typer.echo(render_json(result.diagnostics).encode("utf-8"))

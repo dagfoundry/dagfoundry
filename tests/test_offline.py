@@ -52,6 +52,7 @@ def attempts_to_import_airflow(code: str, folder: Path) -> str:
         # Errors take other paths through the code.
         CLI.format(arguments=["validate", "tests/corpus"]),
         CLI.format(arguments=["validate", "tests/corpus", "--format", "json"]),
+        CLI.format(arguments=["validate", "tests/corpus/dagfactory", "--from", "dag-factory"]),
         "from dagfoundry.testing import PipelineTest; PipelineTest.load('examples/orders.yaml')",
         "from dagfoundry import DAGFactory; DAGFactory('examples')",
     ],

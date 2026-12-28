@@ -1,0 +1,13 @@
+default:
+  tasks:
+    - {task_id: extract, operator: a.B, env: {x: 1, y: [1, 2]}}
+    - {task_id: load, operator: a.B, dependencies: [extract]}
+list_over_list:
+  tasks:
+    - {task_id: extract, env: {y: [3]}}
+    - {task_id: report, operator: a.C, dependencies: [load]}
+mapping_over_list:
+  tasks:
+    load: {dependencies: []}
+no_tasks_of_its_own:
+  description: text

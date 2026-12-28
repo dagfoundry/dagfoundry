@@ -1,0 +1,7 @@
+default:
+  tasks:
+    extract: {operator: a.B, command: x}
+    load: {operator: a.B}
+mapping_over_mapping:
+  tasks:
+    extract: {command: y}

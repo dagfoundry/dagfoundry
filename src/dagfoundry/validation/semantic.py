@@ -1,6 +1,6 @@
 """Check DAG IDs across files, and tasks against the operation catalog."""
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from dagfoundry.core.diagnostics import (
     Diagnostic,
@@ -49,24 +49,27 @@ def check_duplicate_dag_ids(files: Iterable[CheckedFile], collector: DiagnosticC
     for file in sorted(files, key=lambda file: file.source.file):
         if file.dag_id is not None:
             definitions.setdefault(file.dag_id, []).append(file.source.locate_value(path))
-    for dag_id, (first, *repeats) in definitions.items():
-        if repeats:
-            collector.add(
-                Diagnostic(
-                    code="DF102",
-                    location=repeats[0],
-                    path=path,
-                    message=f'DAG ID "{dag_id}" is repeated.',
-                    suggestion="Give each pipeline its own name.",
-                    related=(
-                        RelatedLocation(first, "first definition"),
-                        *(
-                            RelatedLocation(location, "another definition")
-                            for location in repeats[1:]
-                        ),
-                    ),
-                )
-            )
+    for dag_id, locations in definitions.items():
+        if len(locations) > 1:
+            collector.add(describe_duplicate(dag_id, locations, path))
+
+
+def describe_duplicate(
+    dag_id: str, locations: Sequence[SourceLocation], path: LogicalPath
+) -> Diagnostic:
+    """Describe a DAG ID that has more than one definition, given where they are."""
+    first, second, *others = locations
+    return Diagnostic(
+        code="DF102",
+        location=second,
+        path=path,
+        message=f'DAG ID "{dag_id}" is repeated.',
+        suggestion="Give each pipeline its own name.",
+        related=(
+            RelatedLocation(first, "first definition"),
+            *(RelatedLocation(location, "another definition") for location in others),
+        ),
+    )
 
 
 def check_operations(

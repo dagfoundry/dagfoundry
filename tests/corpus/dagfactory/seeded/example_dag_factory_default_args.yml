@@ -1,0 +1,25 @@
+default:
+  default_args:
+    start_date: '2025-01-01'
+  schedule: 0 0 * * *
+  catchup: false
+  tags:
+    - "data engineering"
+
+etl:
+  tasks:
+    - task_id: "extract"
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: "echo extract"
+      dependencies: [load]  # seeded: a cycle
+    - task_id: "transform"
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: "echo transform"
+      dependencies:
+      - extract
+    - task_id: "load"
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: "echo load"
+      dependencies:
+      - transform
+# expect: DF203 24:9 etl.tasks[2].dependencies

@@ -1,0 +1,25 @@
+a_list: [1]
+nothing:
+wrong_default_args: {default_args: [owner]}
+text_tasks: {tasks: extract}
+no_task_id: {tasks: [{operator: a.B}]}
+numeric_task_id: {tasks: [{task_id: 5, operator: a.B}]}
+text_task: {tasks: {t: echo}}
+repeated_task_id:
+  tasks:
+    - {task_id: t, operator: a.B}
+    - {task_id: t, operator: a.B}
+one_letter: {tasks: {a: {operator: a.B}, b: {operator: a.B, dependencies: a}}}
+other_dependencies:
+  tasks:
+    a: {operator: a.B, dependencies: ""}
+    b: {operator: a.B, dependencies: {a: 1, c: 1}}
+# expect: DF008 1:9 a_list
+# expect: DF008 2:1 nothing
+# expect: DF008 3:36 wrong_default_args.default_args
+# expect: DF008 4:21 text_tasks.tasks
+# expect: DF007 5:22 no_task_id.tasks[0]
+# expect: DF008 6:37 numeric_task_id.tasks[0].task_id
+# expect: DF008 7:24 text_task.tasks.t
+# expect: DF004 11:17 repeated_task_id.tasks[1].task_id
+# expect: DF101 16:38 other_dependencies.tasks.b.dependencies

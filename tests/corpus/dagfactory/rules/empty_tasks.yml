@@ -1,0 +1,6 @@
+default:
+  tasks:
+    - {task_id: extract, operator: a.B}
+empty_list: {tasks: []}
+null_tasks: {tasks: null}
+empty_mapping_over_list: {tasks: {}}
