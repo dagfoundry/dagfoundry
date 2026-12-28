@@ -299,6 +299,25 @@ def test_the_presets_of_an_exported_dag_are_the_same(project: Path, schedule: st
     assert built.max_active_runs == (1 if "continuous" in schedule else 16)
 
 
+def test_every_operator_gets_the_settings_that_its_task_inherits(project: Path) -> None:
+    project_file = project / "pipelines/dagfoundry.yaml"
+    defaults = "defaults: {retries: 6, retry_delay: 7m, pool: shared}\n"
+    write(project_file, project_file.read_text(encoding="utf-8") + defaults)
+    own = "defaults: {pool: null, queue: small}\ntasks:\n"
+    write(project / "pipelines/orders.yaml", ORDERS.replace("tasks:\n", own))
+    built, exported = both(project, "orders")
+    assert stored(exported) == stored(built)
+    for dag in (built, exported):
+        found = {
+            task.task_id: (task.retries, task.retry_delay, task.pool, task.queue)
+            for task in dag.tasks
+        }
+        inherited = (6, timedelta(minutes=7), "default_pool", "small")
+        assert found.pop("publish") == (2, timedelta(seconds=90), "warehouse", "large")
+        assert found.pop("wait") == (4, *inherited[1:])
+        assert set(found.values()) == {inherited}
+
+
 def test_the_shell_tasks_of_an_exported_dag_do_the_same(project: Path) -> None:
     built, exported = both(project, "orders")
     for dag in (built, exported):

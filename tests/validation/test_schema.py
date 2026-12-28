@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
+from dagfoundry.core.models import TASK_SETTINGS
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.validation.schema import (
     TRIGGER_RULES,
@@ -15,6 +16,7 @@ from dagfoundry.validation.schema import (
     PipelineFile,
     PipelineSettings,
     ProjectFile,
+    TaskDefaults,
     TaskSettings,
     UsableTask,
     check_pipeline_file,
@@ -101,9 +103,12 @@ def test_the_docs_list_every_field() -> None:
     documented = re.findall(r"^\| `(\w+)` \| .* \| (Yes|No) \|", page, flags=re.MULTILINE)
     models = (PipelineFile, PipelineSettings, ParamSettings, TaskSettings, ProjectFile)
     assert documented == [
-        (name, "Yes" if field.is_required() else "No")
+        (field.alias or name, "Yes" if field.is_required() else "No")
         for model in models
-        for name, field in zip(field_names(model), model.model_fields.values(), strict=True)
+        # The page lists the fields of a task before the settings that it shares with defaults.
+        for name, field in sorted(
+            model.model_fields.items(), key=lambda item: item[0] not in model.__annotations__
+        )
     ]
 
 
@@ -201,7 +206,6 @@ def test_an_invalid_pipeline_value_is_explained(
         ("retries: 1.5", "Expected an integer, found a number.", None),
         ("retries: true", "Expected an integer, found a boolean.", None),
         ('retries: "3"', "Expected an integer, found a string.", "Remove the quotes."),
-        ("retries:", "Expected an integer, found null.", "Give it a value, or remove the field"),
         (
             "retry_delay: 5 min",
             '"5 min" is not a duration.',
@@ -214,7 +218,6 @@ def test_an_invalid_pipeline_value_is_explained(
             "Expected a duration, found a number.",
             'Write it like "5m", "1h30m" or "PT1H".',
         ),
-        ("retry_delay:", "Expected a duration, found null.", "or remove the field"),
         ("retry_delay: 36501d", '"36501d" is too long.', "Use up to 36500d."),
         ("retry_delay: 99999999999d", '"99999999999d" is too long.', "Use up to 36500d."),
         ("execution_timeout: 0s", "A timeout must be longer than zero.", "Use at least 1s."),
@@ -231,7 +234,6 @@ def test_an_invalid_pipeline_value_is_explained(
         ("retry_exponential_backoff: -1", "Expected 0 or more, found -1.", None),
         ("retry_exponential_backoff: .inf", "Expected a finite number, found inf.", None),
         ('retry_exponential_backoff: "2"', "Expected a number, found a string.", None),
-        ("retry_exponential_backoff:", "Expected a number, found null.", "or remove the field"),
         ("trigger_rule: al_done", 'Unknown trigger rule "al_done".', 'Did you mean "all_done"?'),
         ("trigger_rule: ALL_DONE", 'Unknown trigger rule "ALL_DONE".', 'Did you mean "all_done"?'),
         ("trigger_rule: xyz", 'Unknown trigger rule "xyz".', '"none_skipped" or "always".'),
@@ -246,7 +248,7 @@ def test_an_invalid_pipeline_value_is_explained(
         ),
         ('depends_on_past: "true"', "Expected a boolean, found a string.", "Write true or false"),
         ("doc_md: 5", "Expected a string, found an integer.", "Put quotes around it."),
-        ("doc_md:", "Expected a string, found null.", "or remove the field"),
+        ("needs:", "Expected a list, found null.", "or remove the field"),
     ],
 )
 def test_an_invalid_task_value_is_explained(
@@ -553,3 +555,34 @@ def test_every_documented_example_is_valid(tmp_path: Path) -> None:
         else:
             content = in_task(field)
         content_of(tmp_path, content)
+
+
+def test_defaults_hold_exactly_the_task_settings() -> None:
+    assert tuple(TaskDefaults.model_fields) == TASK_SETTINGS
+
+
+@pytest.mark.parametrize(
+    ("field", "code", "message", "suggestion"),
+    [
+        ("retires: 3", "DF006", 'Unknown field "retires".', 'Did you mean "retries"?'),
+        ("needs: [a]", "DF006", 'Unknown field "needs".', None),
+        ("retries: -1", "DF008", "Expected 0 or more, found -1.", None),
+        ("retry_delay: 5", "DF008", "Expected a duration, found an integer.", 'Write "5s"'),
+    ],
+)
+def test_an_invalid_default_is_explained_once(
+    tmp_path: Path, field: str, code: str, message: str, suggestion: str | None
+) -> None:
+    # The second task inherits the default, and has no problem of its own.
+    tasks = "tasks: {t: {uses: empty.run@1}, u: {uses: empty.run@1}}\n"
+    found = the_problem(tmp_path, f"version: 1\n{PIPELINE}defaults:\n  {field}\n{tasks}")
+    assert found[:3] == (code, 4, message)
+    assert found[3] == suggestion or (suggestion and found[3] and suggestion in found[3])
+
+
+@pytest.mark.parametrize("name", TASK_SETTINGS)
+def test_null_is_a_task_setting_that_removes_an_inherited_value(tmp_path: Path, name: str) -> None:
+    content = in_task(f"{name}: null").replace("tasks:", f"defaults: {{{name}: null}}\ntasks:")
+    checked = content_of(tmp_path, content)
+    assert checked.tasks["t"].model_fields_set == {"uses", name}
+    assert checked.defaults.model_fields_set == {name}

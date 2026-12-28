@@ -1,0 +1,7 @@
+# expect: DF008 6:12 defaults.retries
+# expect: DF006 7:3 defaults.retry_dealy
+version: 1
+
+defaults:
+  retries: null
+  retry_dealy: 5m

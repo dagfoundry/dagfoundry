@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dagfoundry.compiler.inheritance import DefaultsLayer
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
@@ -24,6 +25,7 @@ class Project:
     operations: tuple[Operation, ...] = ()
     container_runtime: Mapping[str, Any] | None = None
     classes: OperatorClasses = field(default_factory=OperatorClasses)
+    defaults: DefaultsLayer | None = None
 
 
 class ProjectFinder:
@@ -131,4 +133,5 @@ class ProjectFinder:
             tuple(operations),
             content.container_runtime,
             OperatorClasses(content.operators) if valid else OperatorClasses(),
+            DefaultsLayer(content.defaults, source),
         )

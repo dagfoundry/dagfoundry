@@ -1,0 +1,10 @@
+# expect: DF008 6:17 defaults.trigger_rule
+# expect: DF006 7:3 defaults.uses
+version: 1
+pipeline: {name: bad_defaults, schedule: null, start_date: "2026-01-01"}
+defaults:
+  trigger_rule: al_done
+  uses: empty.run@1
+tasks:
+  first: {uses: empty.run@1}
+  second: {uses: empty.run@1}
