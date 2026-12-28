@@ -84,6 +84,10 @@ globals().update(factory.build_all())
 
 A relative path starts at the folder of this file. If any pipeline file has an error, no DAG is built and Airflow shows the errors as an import error of this file. Run `dagfoundry validate` in CI to find them before deployment.
 
+When Airflow loads this file to run a task, `build_all()` returns only the DAG of that task. DagFoundry skips the pipeline files that do not contain its DAG ID, and an error in another file does not stop the task. So do not look up a particular DAG in the result, as in `factory.build_all()["orders_pipeline"]`: it is missing while a task of another DAG runs.
+
+To load one pipeline, give the path of its file: `DAGFactory("pipelines/orders.yaml")`. DagFoundry then reads only that file and the project file that applies to it, with its catalogs. An error in another pipeline file does not affect this DAG. With one Python file per pipeline, a DAG ID used in two pipeline files is not detected in Airflow, so still run `dagfoundry validate` on the whole folder.
+
 ### Test a pipeline without Airflow
 
 ```python
