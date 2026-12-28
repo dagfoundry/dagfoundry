@@ -16,6 +16,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF1xx | Names and references |
 | DF2xx | The task graph |
 | DF3xx | Operations and their parameters |
+| DF4xx | Files that are written for [dag-factory](dag-factory.md) |
 
 | Code | Title | Example | How to fix it |
 | --- | --- | --- | --- |
@@ -38,6 +39,8 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF305 | Unregistered callable | `callable: clean_ordrs` when the project registered `clean_orders` | Correct the name, or [register](operations.md#register-a-python-callable) the callable |
 | DF306 | Unsupported output reference | `{from: extract, output: records}` where the operation has no such [input](schema.md#pass-an-output-to-another-task) | Have the first task write to a shared table or file, and read it in the second |
 | DF307 | Unlisted operator class | `class: s3_cpy` when the project lists `s3_copy` | Correct the name, or [list](operations.md#limit-the-operator-classes) the class |
+| DF401 | Unsupported dag-factory construct | `expand` in a dag-factory file. This is a warning | Nothing, but the [reader](dag-factory.md#what-the-reader-does-not-check) does not check this part |
+| DF402 | Merge rule that depends on the version | `tasks` as a list in a DAG and in `default`. This is a warning | Compare the dag-factory version you run with the [rules](dag-factory.md#the-version-of-the-rules) |
 
 To add a code, add it to `CODES` in `src/dagfoundry/core/diagnostics.py` and to the table above. A diagnostic with an unregistered code cannot be created. The tests fail if the source uses an unregistered code, or if this page and `CODES` disagree.
 

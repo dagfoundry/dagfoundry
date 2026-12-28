@@ -1,6 +1,6 @@
 """Check that every `needs` entry names a task, and that no tasks need each other in a loop."""
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from itertools import pairwise
 
 from dagfoundry.core.diagnostics import (
@@ -43,7 +43,7 @@ def check_dependencies(
                         path=path,
                         message=f'Unknown task "{needed}".',
                         # A task cannot need itself, so its own ID is never the right correction.
-                        suggestion=_suggest(needed, sorted(file.tasks.keys() - {task_id})),
+                        suggestion=suggest_task(needed, sorted(file.tasks.keys() - {task_id})),
                     )
                 )
         for producer, path in _port_producers(task_id, task, catalog):
@@ -57,24 +57,31 @@ def check_dependencies(
                         location=location,
                         path=path,
                         message=f'Unknown task "{producer}".',
-                        suggestion=_suggest(producer, sorted(file.tasks.keys() - {task_id})),
+                        suggestion=suggest_task(producer, sorted(file.tasks.keys() - {task_id})),
                     )
                 )
 
     for cycle in find_cycles(entries):
-        *others, closing = (
-            RelatedLocation(entries[task_id][needed], f"{task_id} needs {needed}")
-            for needed, task_id in pairwise((cycle[-1], *cycle))
-        )
-        collector.add(
-            Diagnostic(
-                code="DF203",
-                location=closing.location,
-                path=("tasks", cycle[-1], "needs"),
-                message=f"Dependency cycle: {' → '.join((*cycle, cycle[0]))}",
-                related=tuple(others),
-            )
-        )
+        collector.add(describe_cycle(cycle, entries, ("tasks", cycle[-1], "needs")))
+
+
+def describe_cycle(
+    cycle: tuple[str, ...],
+    entries: Mapping[str, Mapping[str, SourceLocation]],
+    path: LogicalPath,
+) -> Diagnostic:
+    """Describe a cycle, given where each task names each task it needs."""
+    *others, closing = (
+        RelatedLocation(entries[task_id][needed], f"{task_id} needs {needed}")
+        for needed, task_id in pairwise((cycle[-1], *cycle))
+    )
+    return Diagnostic(
+        code="DF203",
+        location=closing.location,
+        path=path,
+        message=f"Dependency cycle: {' → '.join((*cycle, cycle[0]))}",
+        related=tuple(others),
+    )
 
 
 def _port_producers(
@@ -106,7 +113,8 @@ def _port_producers(
             yield value["from"], ("tasks", task_id, "with", port.name, "from")
 
 
-def _suggest(needed: str, others: list[str]) -> str | None:
+def suggest_task(needed: str, others: list[str]) -> str | None:
+    """Suggest what an unknown task name could have meant."""
     if option := closest(needed, others):
         return did_you_mean(option)
     if 0 < len(others) <= _MAX_LISTED_TASKS:

@@ -1,0 +1,41 @@
+default:
+  default_args:
+    owner: "default_owner"
+    start_date: 2020-01-01
+  schedule: "0 1 * * *"
+
+customized_operator:
+  default_args:
+    owner: "custom_owner"
+    start_date: 2 days
+  description: "this is an customized operator dag"
+  schedule: "0 3 * * *"
+  tasks:
+    - task_id: "begin"
+      operator: airflow.providers.standard.operators.empty.EmptyOperator
+    - task_id: "make_bread_1"
+      operator: customized.operators.breakfast_operators.MakeBreadOperator
+      bread_type: 'Sourdough'
+      dependencies:
+        - begin
+    - task_id: "make_bread_2"
+      operator: customized.operators.breakfast_operators.MakeBreadOperator
+      bread_type: 'Multigrain'
+      bread_type: 'Rye'  # seeded: a repeated key
+      dependencies:
+        - begin
+    - task_id: "make_coffee_1"
+      operator:  customized.operators.breakfast_operators.MakeCoffeeOperator
+      coffee_type: 'Black'
+      dependencies:
+        - begin
+        - make_bread_1
+        - make_bread_2
+    - task_id: "end"
+      operator: airflow.providers.standard.operators.empty.EmptyOperator
+      dependencies:
+        - begin
+        - make_bread_1
+        - make_bread_2
+        - make_coffee_1
+# expect: DF004 24:7 customized_operator.tasks[2].bread_type

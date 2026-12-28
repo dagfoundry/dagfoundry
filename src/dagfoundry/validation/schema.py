@@ -557,7 +557,7 @@ def check_project_file(source: ParsedFile, collector: DiagnosticCollector) -> Pr
 def _has_known_version(source: ParsedFile, collector: DiagnosticCollector) -> bool:
     """Say whether version 1 can describe the file. A missing version is reported with the rest."""
     if not isinstance(source.data, dict):
-        _report_not_a_mapping(source, collector)
+        report_not_a_mapping(source, collector)
         return False
     version = source.data.get("version")
     if type(version) is not int or version == SCHEMA_VERSION:
@@ -647,7 +647,8 @@ def field_names(model: type[BaseModel]) -> list[str]:
     return [field.alias or name for name, field in model.model_fields.items()]
 
 
-def _report_not_a_mapping(source: ParsedFile, collector: DiagnosticCollector) -> None:
+def report_not_a_mapping(source: ParsedFile, collector: DiagnosticCollector) -> None:
+    """Report a file whose content is not a mapping."""
     if source.data is None:
         message = "The file is empty."
     else:

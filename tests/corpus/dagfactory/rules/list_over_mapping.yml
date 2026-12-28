@@ -1,0 +1,6 @@
+default:
+  tasks:
+    extract: {operator: a.B, command: x}
+list_over_mapping:
+  tasks:
+    - {task_id: extract, command: y}

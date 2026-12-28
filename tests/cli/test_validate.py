@@ -145,3 +145,51 @@ def test_wrong_usage_exits_with_2(pipelines: Path, arguments: list[str]) -> None
         capture_output=True,
     )
     assert result.returncode == 2
+
+
+DAG_FACTORY = """\
+default:
+  tasks:
+    extract: {operator: a.B}
+    load: {operator: a.B, dependencies: [extrct]}
+sales:
+  tasks:
+    extract: {expand: {x: [1]}}
+"""
+
+
+def test_dag_factory_files_need_the_option(tmp_path: Path) -> None:
+    (tmp_path / "sales.yml").write_text(DAG_FACTORY, encoding="utf-8")
+    code, output = validate(tmp_path, "sales.yml", "--from", "dag-factory")
+    assert code == 1
+    assert output.splitlines() == [
+        "DF101  sales.yml:4  default.tasks.load.dependencies[0]",
+        '       Unknown task "extrct". Did you mean "extract"?',
+        "DF401  sales.yml:7  sales.tasks.extract.expand",
+        "       Warning: Dynamic task mapping is not supported yet. "
+        + "The mapped values are not checked.",
+        f"1 error and 1 warning in 1 file. {NOTE}",
+    ]
+    code, output = validate(tmp_path, "sales.yml")
+    assert code == 1
+    assert "DF006" in output
+
+
+def test_warnings_about_dag_factory_files_do_not_fail_the_command(tmp_path: Path) -> None:
+    text = DAG_FACTORY.replace("extrct", "extract")
+    (tmp_path / "sales.yml").write_text(text, encoding="utf-8")
+    code, output = validate(tmp_path, ".", "--from", "dag-factory", "--format", "json")
+    assert code == 0
+    assert json.loads(output)["summary"]["warnings"] == 1
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--defaults-folder", "."], ["--from", "dag-factory", "--defaults-folder", "no"]]
+)
+def test_a_defaults_folder_that_makes_no_sense_is_a_usage_error(
+    tmp_path: Path, arguments: list[str]
+) -> None:
+    command = [sys.executable, "-m", "dagfoundry.cli", "validate", ".", *arguments]
+    result = subprocess.run(command, cwd=tmp_path, check=False, capture_output=True)
+    assert result.returncode == 2
+    assert b"--defaults-folder" in result.stderr

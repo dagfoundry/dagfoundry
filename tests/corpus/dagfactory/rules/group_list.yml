@@ -1,0 +1,6 @@
+default:
+  task_groups:
+    - {group_name: g, tooltip: default}
+no_groups_of_its_own:
+  tasks:
+    t: {operator: a.B, task_group_name: g}

@@ -1,0 +1,32 @@
+wrong tasks:
+  schedule_interval: "@daily"
+  dagrun_timeot: 5
+  max_consecutive_failed_dag_runs: 3
+  schedule: {datasets: [s3://a/b]}
+  tasks:
+    no_operator: {bash_command: echo}
+    bad_operator: {operator: BashOperator}
+    numeric_operator: {operator: 5}
+    "bad id": {operator: a.B}
+    text_dependencies: {operator: a.B, dependencies: no_operator}
+    null_dependencies: {operator: a.B, dependencies: null}
+    itself: {operator: a.B, dependencies: [itself]}
+    numeric_dependency: {operator: a.B, dependencies: [5]}
+    environment: {operator: a.B, dependencies: [$UPSTREAM]}
+    files: {operator: a.B, outlets: {file: x.yml, datasets: [a]}, variables_as_arguments: []}
+# expect: DF008 1:1 ["wrong tasks"]
+# expect: DF006 2:3 ["wrong tasks"].schedule_interval
+# expect: DF006 3:3 ["wrong tasks"].dagrun_timeot
+# expect: DF006 4:3 ["wrong tasks"].max_consecutive_failed_dag_runs
+# expect: DF401 5:3 ["wrong tasks"].schedule
+# expect: DF007 7:5 ["wrong tasks"].tasks.no_operator
+# expect: DF008 8:30 ["wrong tasks"].tasks.bad_operator.operator
+# expect: DF008 9:34 ["wrong tasks"].tasks.numeric_operator.operator
+# expect: DF008 10:5 ["wrong tasks"].tasks["bad id"]
+# expect: DF008 11:54 ["wrong tasks"].tasks.text_dependencies.dependencies
+# expect: DF008 12:54 ["wrong tasks"].tasks.null_dependencies.dependencies
+# expect: DF203 13:44 ["wrong tasks"].tasks.itself.dependencies
+# expect: DF008 14:56 ["wrong tasks"].tasks.numeric_dependency.dependencies[0]
+# expect: DF401 15:49 ["wrong tasks"].tasks.environment.dependencies[0]
+# expect: DF401 16:28 ["wrong tasks"].tasks.files.outlets
+# expect: DF401 16:67 ["wrong tasks"].tasks.files.variables_as_arguments

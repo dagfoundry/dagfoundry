@@ -38,6 +38,7 @@ To run the pipelines, [load them in Airflow](docs/authoring.md#load-the-dags-in-
 | Every field of a pipeline file and of the project file | [Schema](docs/schema.md) |
 | The operations a task can use | [Operations](docs/operations.md) |
 | What an error code means and how to fix it | [Diagnostics](docs/diagnostics.md) |
+| How to check an existing dag-factory repository | [Check dag-factory files](docs/dag-factory.md) |
 
 ## Start here
 
@@ -63,7 +64,7 @@ The [demo](docs/change-impact.html) shows both scenarios with data from an exist
 
 - The [customer](examples/customer.yaml) and [orders](examples/orders.yaml) pipelines are valid today. The [ingestion template](examples/templates/database_ingestion.yaml), [template instances](examples/ingestion.yaml) and [policy example](examples/policies.yaml) show planned features, and `validate` rejects them.
 - The package is in `src/dagfoundry`. Only `dagfoundry.airflow` imports Airflow.
-- `tests/corpus` has invalid pipeline files, each with the diagnostics it must give.
+- `tests/corpus` has invalid pipeline files, each with the diagnostics it must give. Its `dagfactory` folder has examples from dag-factory under their [own license notice](tests/corpus/dagfactory/README.md).
 - The [comparison](docs/comparison.md) is pinned to [Astronomer dag-factory 1.1.0, commit 2e2ca5e](https://github.com/astronomer/dag-factory/tree/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232). It describes that checkout, not every subsequent release.
 
 ## Run the checks

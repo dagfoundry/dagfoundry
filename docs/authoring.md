@@ -163,6 +163,7 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | --- | --- |
 | `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
+| `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
 | `dagfoundry plan --base ../base/pipelines pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
 | `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |
 

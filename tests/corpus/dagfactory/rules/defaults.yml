@@ -1,0 +1,8 @@
+default_args:
+  owner: root
+  retries: 1
+  depends_on_past: no
+tags: [root, shared]
+catchup: off
+max_active_runs: 3
+params: {a: root, b: root}

@@ -1,0 +1,3 @@
+# Nobody can tell what this DAG inherits, so it has no error of its own.
+inherits_from_a_broken_file:
+  tasks: {t: {dependencies: [unknown]}}

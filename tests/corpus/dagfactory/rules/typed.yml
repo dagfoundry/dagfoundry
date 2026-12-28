@@ -1,0 +1,18 @@
+# An object is never merged field by field, and environment variables stay as they are.
+default:
+  start_date: 2024-01-01
+  schedule: {__type__: a.Timetable, __args__: [0 1 * * *], timezone: UTC}
+  default_args:
+    retry_delay: {__type__: datetime.timedelta, minutes: 5}
+    path: $SOME_FOLDER/x.py
+typed_over_typed:
+  schedule: {__type__: a.Timetable, timezone: Europe/Paris}
+  tasks:
+    t:
+      operator: a.B
+      pod: {__type__: k.Pod, parts: {__type__: builtins.list, items: [{__type__: k.Part, name: p}, 2]}}
+      text: {__join__: ["${SOME_FOLDER}", /sub]}
+mapping_over_typed:
+  default_args:
+    retry_delay: {seconds: 5}
+  tasks: {t: {operator: "${SOME_PACKAGE}.B"}}

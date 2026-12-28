@@ -34,6 +34,8 @@ CODES: Mapping[str, str] = MappingProxyType(
         "DF305": "Unregistered callable",
         "DF306": "Unsupported output reference",
         "DF307": "Unlisted operator class",
+        "DF401": "Unsupported dag-factory construct",
+        "DF402": "Merge rule that depends on the version",
     }
 )
 
