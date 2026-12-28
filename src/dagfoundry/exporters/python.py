@@ -9,6 +9,7 @@ import ast
 import hashlib
 import json
 import keyword
+import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -20,10 +21,37 @@ from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
 from dagfoundry.core.diagnostics import Diagnostic
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
+from dagfoundry.registry.builtin import SHELL
 from dagfoundry.registry.operations import Operation
 
 MANIFEST_VERSION = 1
 _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+# Airflow loads a command or a query from a file if it ends like this. This module cannot ask
+# Airflow, so tests/integration/test_export_parity.py compares these with the operators.
+BASH_TEMPLATE_ENDINGS = (".sh", ".bash")
+SQL_TEMPLATE_ENDINGS = (".sql", ".json")
+
+# Goes into a module whose tasks give arguments to callables. The Airflow adapter makes the
+# same check, with the same message, when DAGFactory builds the DAG.
+_ARGUMENT_CHECK = '''\
+def _check_arguments(task_id, name, function, arguments):
+    """Refuse an argument that the callable does not have, as DAGFactory does.
+
+    Airflow would leave the argument out and run the task without it.
+    """
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return arguments  # Some callables written in C do not say what they accept.
+    try:
+        # Partial, because Airflow can fill in others, such as `ds`, when the task runs.
+        signature.bind_partial(**arguments)
+    except TypeError as error:
+        message = f'Task "{task_id}" of pipeline "<DAG_ID>" cannot call "{name}": {error}.'
+        raise TypeError(message) from error
+    return arguments
+'''
 
 
 class ExportError(Exception):
@@ -39,6 +67,10 @@ class ExportedPipeline:
     sha256: str
     operations: tuple[str, ...]
     container_image: str | None
+    # The hash of the canonical plan of this pipeline alone. The file names it too.
+    plan_sha256: str = ""
+    # Where the shell commands of the DAG run, as the file names it. None without a shell task.
+    pipeline_folder: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,12 +124,15 @@ def export_pipelines(
                 dict(compiled.container_runtime) if compiled.container_runtime is not None else None
             )
         )
+        # The plan of this pipeline alone, so that a change in another one leaves this file as is.
+        pipeline_plan_sha256 = _sha256(render_plan([compiled.model]))
         source, deps, image = render_python_dag(
             compiled,
-            plan_sha256=plan_sha256,
+            plan_sha256=pipeline_plan_sha256,
             attach_tracking=attach_tracking,
             container_runtime=runtime,
             require_digest=require_digest,
+            output_dir=output_dir,
         )
         # Guarantee syntactically valid Python before writing anything.
         ast.parse(source)
@@ -109,15 +144,22 @@ def export_pipelines(
         runtime_deps.update(deps)
         if image is not None:
             container_images.add(image)
+        operations = tuple(
+            sorted({f"{t.operation}@{t.operation_version}" for t in compiled.model.tasks})
+        )
         exported_entries.append(
             ExportedPipeline(
                 dag_id=compiled.model.dag_id,
                 filename=filename,
                 sha256=_sha256(source),
-                operations=tuple(
-                    sorted({f"{t.operation}@{t.operation_version}" for t in compiled.model.tasks})
-                ),
+                operations=operations,
                 container_image=image,
+                plan_sha256=pipeline_plan_sha256,
+                pipeline_folder=(
+                    _pipeline_folder(compiled.file, output_dir)
+                    if SHELL.reference in operations
+                    else None
+                ),
             )
         )
 
@@ -132,8 +174,10 @@ def export_pipelines(
                 "dag_id": entry.dag_id,
                 "file": entry.filename,
                 "sha256": entry.sha256,
+                "plan_sha256": entry.plan_sha256,
                 "operations": list(entry.operations),
                 "container_image": entry.container_image,
+                "pipeline_folder": entry.pipeline_folder,
             }
             for entry in exported_entries
         ],
@@ -160,18 +204,24 @@ def render_python_dag(
     attach_tracking: bool = False,
     container_runtime: Mapping[str, Any] | None = None,
     require_digest: bool = False,
+    output_dir: Path | None = None,
 ) -> tuple[str, set[str], str | None]:
     """Render one compiled pipeline as a standalone Python DAG module.
+
+    `output_dir` is the folder that the module goes in. The module then names the pipeline file
+    and its folder by their paths from there, so the same sources give the same module on every
+    machine. Without it, the module names the folder by its full path on this machine.
 
     Returns `(source_code, runtime_dependencies, container_image)`.
     """
     pipeline = compiled.model
     op_map = {(op.id, op.version): op for op in compiled.operations}
     ordered_tasks = _ordered_tasks(pipeline.tasks)
-    var_names = _task_var_names(ordered_tasks)
+    has_shell_task = any(_reference(task) == SHELL.reference for task in ordered_tasks)
 
     deps: set[str] = {"apache-airflow"}
     imports: list[str] = [
+        *(["import os"] if has_shell_task else []),
         "from datetime import datetime, time",
         "from zoneinfo import ZoneInfo",
     ]
@@ -183,6 +233,7 @@ def render_python_dag(
     schedule_expr = _render_schedule(pipeline, airflow_imports, plugin_imports, deps)
 
     has_container_task = False
+    checks_arguments = False
     used_builtins: set[str] = set()
     callable_aliases: dict[str, str] = {}
 
@@ -194,6 +245,8 @@ def render_python_dag(
             if op_ref == "python.call@1":
                 params = {k: thaw_value(v) for k, v in task.parameters.fields}
                 cname = str(params["callable"])
+                # Without arguments there is nothing to check.
+                checks_arguments = checks_arguments or bool(params.get("arguments"))
                 if cname not in callable_aliases:
                     import_path = compiled.callables.import_path(cname)
                     mod_name, _, attr_name = import_path.partition(":")
@@ -262,27 +315,52 @@ def render_python_dag(
         plugin_imports.append("from dagfoundry_plugins.tracking import attach_run_tracking")
         deps.add("dagfoundry-plugins")
 
+    if checks_arguments:
+        imports.insert(0, "import inspect")
+
+    source_file = _path_from(output_dir, compiled.file) or compiled.file.as_posix()
     lines: list[str] = [
         f'"""Generated by DagFoundry for pipeline "{pipeline.dag_id}"."""',
-        f"# Source: {compiled.file.as_posix()}",
+        f"# Source: {source_file}",
     ]
     if plan_sha256:
         lines.append(f"# Plan SHA-256: {plan_sha256}")
+    import_lines = [
+        *imports,
+        "",
+        f"from airflow.sdk import {', '.join(sorted(airflow_imports))}",
+        *sorted(set(provider_imports)),
+        *sorted(set(plugin_imports)),
+        *(["", *sorted(set(callable_imports))] if callable_imports else []),
+    ]
     lines.append("")
-    lines.extend(imports)
-    lines.append("")
-    lines.append(f"from airflow.sdk import {', '.join(sorted(airflow_imports))}")
-    lines.extend(sorted(set(provider_imports)))
-    lines.extend(sorted(set(plugin_imports)))
-    if callable_imports:
-        lines.append("")
-        lines.extend(sorted(set(callable_imports)))
+    lines.extend(import_lines)
+    # A task whose ID is the name of an import, such as BashOperator, gets another name.
+    var_names = _task_var_names(ordered_tasks, _imported_names(import_lines))
 
     if has_container_task and container_runtime is not None:
         lines.append("")
         lines.append(
             f"CONTAINER_RUNTIME = ContainerRuntime.from_value({dict(container_runtime)!r})"
         )
+
+    if has_shell_task:
+        folder = _pipeline_folder(compiled.file, output_dir)
+        lines.extend(
+            [
+                "",
+                "# The shell commands run in the folder of the pipeline file, as they do in a DAG",
+                "# that DAGFactory builds. A relative path starts at the folder of this file.",
+                "PIPELINE_FOLDER = os.path.abspath(",
+                f"    os.path.join(os.path.dirname(__file__), {folder!r})",
+                ")",
+            ]
+        )
+
+    if checks_arguments:
+        # Only letters, digits and a few signs can be in a DAG ID, so it is safe in the text.
+        check = _ARGUMENT_CHECK.replace("<DAG_ID>", pipeline.dag_id)
+        lines.extend(["", "", *check.rstrip("\n").split("\n"), ""])
 
     lines.append("")
     start_date = pipeline.start_date
@@ -391,7 +469,9 @@ def _render_task(
         return [
             f"    {var} = BashOperator(",
             f"        task_id={task.task_id!r},",
-            f"        bash_command={cmd!r},",
+            *_text_argument("bash_command", cmd, BASH_TEMPLATE_ENDINGS, "command"),
+            # Without a folder, Airflow runs the command in a new temporary one.
+            "        cwd=PIPELINE_FOLDER,",
             *retries_arg,
             "    )",
         ]
@@ -411,7 +491,7 @@ def _render_task(
             f"    {var} = SQLExecuteQueryOperator(",
             f"        task_id={task.task_id!r},",
             f"        conn_id={params['connection']!r},",
-            f"        sql={query!r},",
+            *_text_argument("sql", query, SQL_TEMPLATE_ENDINGS, "query"),
             *retries_arg,
             "    )",
         ]
@@ -419,11 +499,15 @@ def _render_task(
     if op_ref == "python.call@1":
         cname = str(params["callable"])
         arguments = params.get("arguments", {})
+        function = callable_aliases[cname]
+        op_kwargs = repr(arguments)
+        if arguments:
+            op_kwargs = f"_check_arguments({task.task_id!r}, {cname!r}, {function}, {op_kwargs})"
         return [
             f"    {var} = PythonOperator(",
             f"        task_id={task.task_id!r},",
-            f"        python_callable={callable_aliases[cname]},",
-            f"        op_kwargs={arguments!r},",
+            f"        python_callable={function},",
+            f"        op_kwargs={op_kwargs},",
             *retries_arg,
             "    )",
         ]
@@ -453,11 +537,47 @@ def _render_task(
         lines.append(f"        inputs={inputs_expr},")
     if bindings:
         lines.append(f"        bindings={bindings!r},")
-    if expected_outputs:
-        lines.append(f"        expected_outputs={expected_outputs!r},")
+    # Always given: without it the operator accepts any output, and an empty one means none.
+    lines.append(f"        expected_outputs={expected_outputs!r},")
     lines.extend(retries_arg)
     lines.append("    )")
     return lines
+
+
+def _text_argument(name: str, text: str, endings: tuple[str, ...], what: str) -> list[str]:
+    """Render a command or a query, and keep Airflow from opening a file in its place.
+
+    Airflow opens a file when the text ends like a file name. A space at the end prevents that,
+    which is what the Airflow documentation advises for BashOperator. The Airflow adapter adds
+    the same space.
+    """
+    if not text.endswith(endings):
+        return [f"        {name}={text!r},"]
+    return [
+        f"        # The space at the end keeps Airflow from loading this {what} from a file.",
+        f"        {name}={text + ' '!r},",
+    ]
+
+
+def _pipeline_folder(pipeline_file: Path, output_dir: Path | None) -> str:
+    """Return the folder of a pipeline file as an exported file in `output_dir` names it."""
+    folder = pipeline_file.parent
+    return _path_from(output_dir, folder) or Path(os.path.abspath(folder)).as_posix()
+
+
+def _path_from(folder: Path | None, target: Path) -> str | None:
+    """Return the path that leads from a folder to a file or a folder, if there is one."""
+    if folder is None:
+        return None
+    try:
+        relative = os.path.relpath(target, folder)
+    except ValueError:  # On Windows, no path leads from one drive to another.
+        return None
+    return Path(relative).as_posix()
+
+
+def _reference(task: TaskSpec) -> str:
+    return f"{task.operation}@{task.operation_version}"
 
 
 def _render_port_expr(value: object, var_names: Mapping[str, str]) -> str:
@@ -479,8 +599,19 @@ def _ordered_tasks(tasks: tuple[TaskSpec, ...]) -> list[TaskSpec]:
     return [by_id[task_id] for task_id in sorter.static_order() if task_id in by_id]
 
 
-def _task_var_names(tasks: list[TaskSpec]) -> dict[str, str]:
-    used: set[str] = {"dag", "CONTAINER_RUNTIME"}
+def _imported_names(import_lines: Iterable[str]) -> set[str]:
+    """Return the names that some import statements give to a module."""
+    return {
+        alias.asname or alias.name.partition(".")[0]
+        for statement in ast.parse("\n".join(import_lines)).body
+        if isinstance(statement, ast.Import | ast.ImportFrom)
+        for alias in statement.names
+    }
+
+
+def _task_var_names(tasks: list[TaskSpec], imported: set[str]) -> dict[str, str]:
+    """Choose the variable of each task. None takes a name that the module already uses."""
+    used: set[str] = {"dag", "CONTAINER_RUNTIME", "PIPELINE_FOLDER", "_check_arguments", *imported}
     mapping: dict[str, str] = {}
     for task in tasks:
         base = _safe_identifier(task.task_id)

@@ -141,6 +141,20 @@ Exported 1 pipeline to dist (manifest: dist/manifest.json).
 
 This writes one DAG file per pipeline and a manifest with checksums, container images and runtime dependencies. Add `--require-digest` to fail unless every container image is pinned to a digest.
 
+An exported file gives the same DAG as `DAGFactory` builds from the same pipeline file. To load it, Airflow needs only the packages that the manifest lists under `runtime_dependencies`. The file still needs these parts of your project.
+
+| What a task uses | Where the exported file gets it |
+| --- | --- |
+| A shell command | The command runs in the folder of the pipeline file. The exported file finds that folder by the path from its own folder, such as `../pipelines`. Deploy the two folders at the same places relative to each other. The manifest gives the path as `pipeline_folder` |
+| A `.sql` file | The exported file holds a copy of the query. Export again after you change the `.sql` file |
+| A callable | The exported file imports it, so Airflow must be able to import its module |
+
+If the folder of the pipeline file is missing where Airflow runs, the DAG still loads, and each shell task fails with an error that names the folder.
+
+Like `DAGFactory`, an exported file refuses an argument that a callable does not accept, and Airflow shows the same message as an import error of the file. Without this check, Airflow leaves the argument out and runs the task.
+
+Each file names the hash of the plan of its own pipeline, and the manifest gives the same hash as `plan_sha256` of the pipeline. A change in one pipeline therefore changes its own file and the manifest only. The files do not depend on the machine or on the folder you run the command from.
+
 ## Commands
 
 | Command | What it does |
