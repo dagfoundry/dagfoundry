@@ -1,7 +1,7 @@
 """Checks on the operator that each task becomes. They need Airflow, but no scheduler or database."""
 
 import copy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +14,11 @@ from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import PythonOperator
 from airflow.providers.standard.sensors.date_time import DateTimeSensor
+from airflow.sdk import TriggerRule
 
 from dagfoundry.airflow.builder import build_dag
 from dagfoundry.airflow.operators import ADAPTERS, DagBuildError
-from dagfoundry.core.models import PipelineSpec, TaskSpec, freeze_mapping
+from dagfoundry.core.models import TASK_SETTINGS, PipelineSpec, TaskSpec, freeze_mapping
 from dagfoundry.registry.builtin import (
     AIRFLOW_OPERATOR,
     BUILTIN_OPERATIONS,
@@ -27,6 +28,7 @@ from dagfoundry.registry.builtin import (
     SQL,
 )
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
+from dagfoundry.validation.schema import TRIGGER_RULES
 
 
 def create(
@@ -38,12 +40,21 @@ def create(
     classes: dict[str, str] | None = None,
     folder: Path = Path(),
     entry_file: Path | None = None,
+    **settings: Any,
 ) -> Any:
     """Build a DAG with one task, load it the way Airflow does and return the operator."""
     registry = CallableRegistry()
     for name, import_path in (callables or {}).items():
         registry.register(name, import_path)
-    task = TaskSpec("run", operation.id, operation.version, freeze_mapping(parameters), (), retries)
+    task = TaskSpec(
+        "run",
+        operation.id,
+        operation.version,
+        freeze_mapping(parameters),
+        (),
+        retries,
+        **settings,
+    )
     pipeline = PipelineSpec("orders", None, date(2026, 1, 1), "UTC", False, None, (), (task,))
     dag: Any = build_dag(pipeline, registry, folder, classes=OperatorClasses(classes))
     if entry_file is not None:
@@ -112,6 +123,49 @@ def test_python_call_without_arguments_of_a_method() -> None:
     )
     assert operator.op_kwargs == {}
     assert isinstance(run(operator), datetime)
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters"),
+    [
+        (EMPTY, {}),
+        (SHELL, {"command": "ls"}),
+        (SQL, {"connection": "postgres_default", "query": "SELECT 1"}),
+        (PYTHON_CALLABLE, {"callable": "now"}),
+        (AIRFLOW_OPERATOR, {"class": "airflow.providers.standard.operators.empty.EmptyOperator"}),
+    ],
+    ids=lambda value: value.id if isinstance(value, Operation) else "",
+)
+def test_every_operator_gets_the_task_settings(
+    operation: Operation, parameters: dict[str, object]
+) -> None:
+    settings: dict[str, Any] = {
+        "retries": 4,
+        "retry_delay": timedelta(seconds=90),
+        "retry_exponential_backoff": 1.5,
+        "execution_timeout": timedelta(hours=1),
+        "trigger_rule": "all_done",
+        "pool": "warehouse",
+        "pool_slots": 2,
+        "queue": "large",
+        "priority_weight": 7,
+        "depends_on_past": True,
+        "max_active_tis_per_dag": 3,
+        "doc_md": "# Orders",
+    }
+    assert tuple(settings) == TASK_SETTINGS
+    operator = create(operation, parameters, callables={"now": "datetime:datetime.now"}, **settings)
+    assert {name: getattr(operator, name) for name in settings} == settings
+
+
+def test_a_setting_that_is_left_out_keeps_the_default_of_airflow() -> None:
+    ours, theirs = create(EMPTY, {}), EmptyOperator(task_id="run")
+    for name in TASK_SETTINGS:
+        assert getattr(ours, name) == getattr(theirs, name)
+
+
+def test_the_offline_check_knows_every_trigger_rule() -> None:
+    assert set(TRIGGER_RULES) == {rule.value for rule in TriggerRule}
 
 
 def test_the_retries_in_the_file_are_passed() -> None:

@@ -93,7 +93,7 @@ tasks:
 
 Offline, DagFoundry checks that `class` is written like an import path and that `arguments` holds plain values. It does not import the class, so only Airflow can find a wrong class name or argument.
 
-- Set `retries` on the task. `retries`, `task_id` and `dag` under `arguments` are errors, because DagFoundry sets them.
+- Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `task_id` and `dag`, because DagFoundry sets them.
 - The arguments reach the class unchanged. The class decides which of them are templates.
 - An argument that must be a Python object, such as a function, cannot be written.
 - Some operators load a file when an argument ends like a file name, such as `.sql` or `.sh`. Airflow then looks next to the Python file that defines the DAG, not next to the pipeline file. `plan` does not report a change in such a file. Use `shell.run@1` and `sql.execute@1` for commands and queries.

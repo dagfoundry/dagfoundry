@@ -151,3 +151,23 @@ def test_values_that_python_might_confuse_give_different_plans(
 
 def test_no_pipelines_give_a_valid_empty_plan() -> None:
     assert json.loads(render_plan([])) == {"plan_version": 1, "pipelines": []}
+
+
+def test_a_plan_holds_only_the_settings_that_are_set(tmp_path: Path) -> None:
+    def task_of(settings: str) -> dict[str, object]:
+        content = ORIGINAL.replace("    retries: 2\n", f"    retries: 2\n{settings}")
+        plan = json.loads(plan_of(tmp_path / "a.yaml", content))
+        found: dict[str, object] = plan["pipelines"][0]["tasks"][1]
+        return found
+
+    before = task_of("")
+    after = task_of(
+        "    execution_timeout: 90m\n    retry_exponential_backoff: 0\n    depends_on_past: false\n"
+    )
+    assert after == before | {
+        "execution_timeout": "1h30m",
+        "retry_exponential_backoff": 0.0,
+        "depends_on_past": False,
+    }
+    # The same duration in another form is no change.
+    assert task_of("    retry_delay: 60m\n") == task_of("    retry_delay: PT1H\n")

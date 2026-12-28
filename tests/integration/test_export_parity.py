@@ -5,6 +5,7 @@ They need Airflow, but no scheduler or database.
 
 import json
 import runpy
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,17 @@ tasks:
       command: ./publish.sh
     needs: [start]
     retries: 2
+    retry_delay: 90s
+    retry_exponential_backoff: 1.5
+    execution_timeout: 1h30m
+    trigger_rule: all_done
+    pool: warehouse
+    pool_slots: 2
+    queue: large
+    priority_weight: 7
+    depends_on_past: true
+    max_active_tis_per_dag: 3
+    doc_md: "# Orders"
   read_marker:
     uses: shell.run@1
     with:
@@ -190,6 +202,8 @@ tasks:
     with:
       table: customers
     retries: 1
+    execution_timeout: 2h
+    pool: warehouse
   notify:
     uses: warehouse.notify@1
     with:
@@ -333,3 +347,5 @@ def test_an_exported_container_dag_is_stored_like_the_dag_of_the_factory(project
         assert ours.runtime == theirs.runtime
         assert ours.expected_outputs == theirs.expected_outputs
     assert built.get_task("notify").expected_outputs == ()
+    extract = built.get_task("extract")
+    assert (extract.execution_timeout, extract.pool) == (timedelta(hours=2), "warehouse")

@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from typing import Any
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
 from dagfoundry.core.diagnostics import Diagnostic
+from dagfoundry.core.duration import duration_parts
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, SHELL
 from dagfoundry.registry.operations import Operation
@@ -227,10 +229,14 @@ def render_python_dag(
     ordered_tasks = _ordered_tasks(pipeline.tasks)
     has_shell_task = any(_reference(task) == SHELL.reference for task in ordered_tasks)
 
+    has_duration = any(
+        isinstance(value, timedelta) for task in ordered_tasks for value in task.settings.values()
+    )
+
     deps: set[str] = {"apache-airflow"}
     imports: list[str] = [
         *(["import os"] if has_shell_task else []),
-        "from datetime import datetime, time",
+        f"from datetime import datetime, time{', timedelta' if has_duration else ''}",
         "from zoneinfo import ZoneInfo",
     ]
     airflow_imports: set[str] = {"DAG"}
@@ -472,13 +478,15 @@ def _render_task(
 ) -> list[str]:
     op_ref = f"{task.operation}@{task.operation_version}"
     params = {name: thaw_value(value) for name, value in task.parameters.fields}
-    retries_arg = [f"        retries={task.retries!r},"] if task.retries is not None else []
+    settings_args = [
+        f"        {name}={_setting_expr(value)}," for name, value in task.settings.items()
+    ]
 
     if op_ref == "empty.run@1":
         return [
             f"    {var} = EmptyOperator(",
             f"        task_id={task.task_id!r},",
-            *retries_arg,
+            *settings_args,
             "    )",
         ]
 
@@ -490,7 +498,7 @@ def _render_task(
             *_text_argument("bash_command", cmd, BASH_TEMPLATE_ENDINGS, "command"),
             # Without a folder, Airflow runs the command in a new temporary one.
             "        cwd=PIPELINE_FOLDER,",
-            *retries_arg,
+            *settings_args,
             "    )",
         ]
 
@@ -510,7 +518,7 @@ def _render_task(
             f"        task_id={task.task_id!r},",
             f"        conn_id={params['connection']!r},",
             *_text_argument("sql", query, SQL_TEMPLATE_ENDINGS, "query"),
-            *retries_arg,
+            *settings_args,
             "    )",
         ]
 
@@ -526,7 +534,7 @@ def _render_task(
             f"        task_id={task.task_id!r},",
             f"        python_callable={function},",
             f"        op_kwargs={op_kwargs},",
-            *retries_arg,
+            *settings_args,
             "    )",
         ]
 
@@ -536,7 +544,7 @@ def _render_task(
             f"    {var} = {class_names[task.task_id]}(",
             f"        task_id={task.task_id!r},",
             *_keyword_arguments(operator_arguments),
-            *retries_arg,
+            *settings_args,
             "    )",
         ]
 
@@ -567,9 +575,16 @@ def _render_task(
         lines.append(f"        bindings={bindings!r},")
     # Always given: without it the operator accepts any output, and an empty one means none.
     lines.append(f"        expected_outputs={expected_outputs!r},")
-    lines.extend(retries_arg)
+    lines.extend(settings_args)
     lines.append("    )")
     return lines
+
+
+def _setting_expr(value: object) -> str:
+    if isinstance(value, timedelta):
+        parts = duration_parts(value).items()
+        return f"timedelta({', '.join(f'{unit}={number}' for unit, number in parts)})"
+    return repr(value)
 
 
 def _operator_paths(compiled: CompiledPipeline) -> dict[str, str]:

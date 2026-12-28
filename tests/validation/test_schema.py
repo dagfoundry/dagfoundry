@@ -1,7 +1,7 @@
 """Checks on the shape of a pipeline file."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,6 +9,7 @@ import pytest
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector
 from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.validation.schema import (
+    TRIGGER_RULES,
     CheckedFile,
     PipelineFile,
     PipelineSettings,
@@ -175,6 +176,51 @@ def test_an_invalid_pipeline_value_is_explained(
         ("retries: true", "Expected an integer, found a boolean.", None),
         ('retries: "3"', "Expected an integer, found a string.", "Remove the quotes."),
         ("retries:", "Expected an integer, found null.", "Give it a value, or remove the field"),
+        (
+            "retry_delay: 5 min",
+            '"5 min" is not a duration.',
+            'Write it like "5m", "1h30m" or "PT1H".',
+        ),
+        ("retry_delay: P1M", '"P1M" is not a duration.', 'Write it like "5m", "1h30m" or "PT1H".'),
+        ("retry_delay: 300", "Expected a duration, found an integer.", 'Write "300s" for seconds.'),
+        (
+            "retry_delay: 1.5",
+            "Expected a duration, found a number.",
+            'Write it like "5m", "1h30m" or "PT1H".',
+        ),
+        ("retry_delay:", "Expected a duration, found null.", "or remove the field"),
+        ("retry_delay: 36501d", '"36501d" is too long.', "Use up to 36500d."),
+        ("retry_delay: 99999999999d", '"99999999999d" is too long.', "Use up to 36500d."),
+        ("execution_timeout: 0s", "A timeout must be longer than zero.", "Use at least 1s."),
+        (
+            "execution_timeout: [1h]",
+            "Expected a duration, found a list.",
+            'Write it like "5m", "1h30m" or "PT1H".',
+        ),
+        (
+            "retry_exponential_backoff: true",
+            "Expected a number, found a boolean.",
+            "Write 2 to double the delay",
+        ),
+        ("retry_exponential_backoff: -1", "Expected 0 or more, found -1.", None),
+        ("retry_exponential_backoff: .inf", "Expected a finite number, found inf.", None),
+        ('retry_exponential_backoff: "2"', "Expected a number, found a string.", None),
+        ("retry_exponential_backoff:", "Expected a number, found null.", "or remove the field"),
+        ("trigger_rule: al_done", 'Unknown trigger rule "al_done".', 'Did you mean "all_done"?'),
+        ("trigger_rule: ALL_DONE", 'Unknown trigger rule "ALL_DONE".', 'Did you mean "all_done"?'),
+        ("trigger_rule: xyz", 'Unknown trigger rule "xyz".', '"none_skipped" or "always".'),
+        ('pool: ""', "The name is empty.", "Write a name, or remove the field."),
+        (f"queue: {'q' * 257}", "The name is longer than 256 characters.", "Shorten it."),
+        ("pool_slots: 0", "Expected 1 or more, found 0.", None),
+        ("max_active_tis_per_dag: 0", "Expected 1 or more, found 0.", None),
+        (
+            "priority_weight: 2147483648",
+            "Expected 2147483647 or less, found 2147483648.",
+            None,
+        ),
+        ('depends_on_past: "true"', "Expected a boolean, found a string.", "Write true or false"),
+        ("doc_md: 5", "Expected a string, found an integer.", "Put quotes around it."),
+        ("doc_md:", "Expected a string, found null.", "or remove the field"),
     ],
 )
 def test_an_invalid_task_value_is_explained(
@@ -304,3 +350,39 @@ def test_an_invalid_dag_id_is_not_passed_on(tmp_path: Path, name: str) -> None:
 def test_braces_in_a_value_are_kept_in_the_message(tmp_path: Path) -> None:
     _, _, message, _ = the_problem(tmp_path, in_pipeline('name: "{x}{0}"'))
     assert message == '"{x}{0}" is not a valid DAG ID.'
+
+
+def test_the_task_settings_are_read(tmp_path: Path) -> None:
+    fields = (
+        "retry_delay: PT5M",
+        "retry_exponential_backoff: 2",
+        "execution_timeout: 1h30m",
+        "trigger_rule: none_failed",
+        "pool: warehouse",
+        "pool_slots: 2",
+        "queue: large",
+        "priority_weight: -5",
+        "depends_on_past: false",
+        "max_active_tis_per_dag: 1",
+        "doc_md: |\n      # Load\n      Loads the orders.",
+    )
+    task = content_of(tmp_path, in_task("\n    ".join(fields))).tasks["t"]
+    assert task.model_dump(exclude_unset=True, exclude={"uses"}) == {
+        "retry_delay": timedelta(minutes=5),
+        "retry_exponential_backoff": 2.0,
+        "execution_timeout": timedelta(minutes=90),
+        "trigger_rule": "none_failed",
+        "pool": "warehouse",
+        "pool_slots": 2,
+        "queue": "large",
+        "priority_weight": -5,
+        "depends_on_past": False,
+        "max_active_tis_per_dag": 1,
+        "doc_md": "# Load\nLoads the orders.\n",
+    }
+
+
+def test_the_docs_list_every_trigger_rule() -> None:
+    page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
+    (sentence,) = re.findall(r"^`trigger_rule` is one of (.*?)\. ", page, flags=re.MULTILINE)
+    assert tuple(re.findall(r"`(\w+)`", sentence)) == TRIGGER_RULES

@@ -1,0 +1,27 @@
+# expect: DF008 17:18 tasks.t.retry_delay
+# expect: DF008 18:32 tasks.t.retry_exponential_backoff
+# expect: DF008 19:24 tasks.t.execution_timeout
+# expect: DF008 20:19 tasks.t.trigger_rule
+# expect: DF008 21:11 tasks.t.pool
+# expect: DF008 22:17 tasks.t.pool_slots
+# expect: DF008 23:12 tasks.t.queue
+# expect: DF008 24:22 tasks.t.priority_weight
+# expect: DF008 25:22 tasks.t.depends_on_past
+# expect: DF008 26:29 tasks.t.max_active_tis_per_dag
+# expect: DF008 27:13 tasks.t.doc_md
+version: 1
+pipeline: {name: bad_task_settings, schedule: null, start_date: "2026-01-01"}
+tasks:
+  t:
+    uses: empty.run@1
+    retry_delay: 5 minutes
+    retry_exponential_backoff: -2
+    execution_timeout: 0s
+    trigger_rule: al_done
+    pool: ""
+    pool_slots: 0
+    queue: 7
+    priority_weight: high
+    depends_on_past: 1
+    max_active_tis_per_dag: 0
+    doc_md: [a]

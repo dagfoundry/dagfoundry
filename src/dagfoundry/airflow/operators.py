@@ -101,9 +101,7 @@ def create_operator(
     classes: OperatorClasses | None = None,
 ) -> BaseOperator:
     """Create the operator of a task and add it to the DAG."""
-    common: dict[str, Any] = {"task_id": task.task_id, "dag": dag}
-    if task.retries is not None:
-        common["retries"] = task.retries
+    common: dict[str, Any] = {"task_id": task.task_id, "dag": dag, **task.settings}
     label = f'Task "{task.task_id}" of pipeline "{dag.dag_id}"'
     key = (task.operation, task.operation_version)
     if key in ADAPTERS:

@@ -6,7 +6,7 @@ This page lists every field that a pipeline file and the project file can contai
 
 ## A complete file
 
-One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which uses every field on this page except `retries`.
+One file declares one pipeline. This is the [customer example](../examples/customer.yaml), which does not use `retries` or the other [task settings](#task-settings).
 
 ```yaml
 version: 1
@@ -85,11 +85,51 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | --- | --- | --- | --- | --- | --- |
 | `uses` | string | Yes | | `shell.run@1` | The operation to run, written as `<operation>@<major version>` |
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
-| `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish successfully first. Their order has no meaning |
+| `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
+| `retry_delay` | duration | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
+| `retry_exponential_backoff` | number | No | Airflow's own default | `2` | What the delay is multiplied by after each retry. 0 or more. `0` and `1` keep it the same |
+| `execution_timeout` | duration | No | Airflow's own default | `1h30m` | How long one try can run before Airflow fails it. Longer than zero |
+| `trigger_rule` | string | No | Airflow's own default | `all_done` | Which results of the tasks in `needs` let this one start. See [Trigger rules](#trigger-rules) |
+| `pool` | string | No | Airflow's own default | `warehouse` | The Airflow pool that limits how many tasks run at once. Up to 256 characters |
+| `pool_slots` | integer | No | Airflow's own default | `2` | How many slots of the pool the task takes. 1 or more |
+| `queue` | string | No | Airflow's own default | `large_workers` | The queue of the workers that run the task. Not every executor has queues. Up to 256 characters |
+| `priority_weight` | integer | No | Airflow's own default | `10` | Tasks with a higher weight start first when slots are short. From -2147483648 to 2147483647 |
+| `depends_on_past` | boolean | No | Airflow's own default | `true` | Whether the task waits for its own success in the previous DAG run |
+| `max_active_tis_per_dag` | integer | No | Airflow's own default | `1` | How many runs of this task can be active at once, across all DAG runs. 1 or more |
+| `doc_md` | string | No | None | `Loads the orders.` | Notes on the task in Markdown, which Airflow shows |
 | `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
 
 The order of tasks in the file has no meaning, and a task can name one that appears later. `needs` only sets the order. It does not pass data between tasks.
+
+### Task settings
+
+The fields from `retries` to `doc_md` work with every operation. Airflow gets them under the same names.
+
+```yaml
+tasks:
+  load:
+    uses: shell.run@1
+    with: {command: python load.py}
+    retries: 3
+    retry_delay: 5m
+    retry_exponential_backoff: 2
+    execution_timeout: 1h30m
+    pool: warehouse
+```
+
+A setting that you leave out keeps the default of the operator or of the Airflow installation, which can differ between environments. Offline checks cannot tell whether a pool or a queue exists.
+
+A **duration** has whole numbers in one of the two forms that [Airflow's own YAML format](https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/yaml-dags.html) accepts.
+
+- The short form has weeks, days, hours, minutes and seconds, in that order: `5m`, `1h30m`, `2d`.
+- The ISO 8601 form is the same without years and months: `PT5M`, `PT1H30M`, `P2D`.
+
+The longest is 36500 days. A number without a unit is an error. `60m`, `1h` and `PT1H` mean the same, so `plan` reports no change between them.
+
+### Trigger rules
+
+`trigger_rule` is one of `all_success`, `all_failed`, `all_done`, `all_done_min_one_success`, `all_done_setup_success`, `all_skipped`, `one_success`, `one_failed`, `one_done`, `none_failed`, `none_failed_min_one_success`, `none_skipped` and `always`. The [Airflow documentation](https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/dags.html#trigger-rules) explains them.
 
 ### Pass an output to another task
 
@@ -149,4 +189,3 @@ These appear in the design documents and examples. Version 1 files reject them u
 | --- | --- |
 | Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
 | Task groups, sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
-| Timeouts on a task | Not assigned to a milestone yet |

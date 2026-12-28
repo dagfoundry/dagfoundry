@@ -14,6 +14,7 @@ from typing import Any
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import PLAN_VERSION, render_plan
 from dagfoundry.core.diagnostics import Diagnostic
+from dagfoundry.core.models import TASK_SETTINGS
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
 
 # Shown in place of the value of an environment variable, which can be a password.
@@ -293,7 +294,7 @@ _TASK_FIELDS = (
     "parameters",
     "bindings",
     "dependencies",
-    "retries",
+    *TASK_SETTINGS,
     "callable_path",
     "class_path",
     "expected_outputs",

@@ -223,6 +223,7 @@ def test_an_empty_catalog_has_nothing_to_suggest(tmp_path: Path) -> None:
         ("retry_count: 3", 'Use task-level "retries".'),
         ("max_retries: 3", 'Use task-level "retries".'),
         ("retries: 3", 'It belongs on the task, not under "with".'),
+        ("execution_timeout: 1h", 'It belongs on the task, not under "with".'),
         ("needs: [a]", 'It belongs on the task, not under "with".'),
         ("uses: shell.run@1", 'It belongs on the task, not under "with".'),
         ("comand: echo", 'Did you mean "command"?'),
@@ -488,6 +489,7 @@ def test_the_arguments_of_an_operator_are_plain_values_that_dagfoundry_does_not_
         "  retries: 3",
         "  dag: ~",
         "  day: 2026-01-01",
+        "  retry_delay: 300",
     )
     assert summary(check(tmp_path, content)) == [
         (
@@ -504,6 +506,12 @@ def test_the_arguments_of_an_operator_are_plain_values_that_dagfoundry_does_not_
         ),
         ("DF304", 11, 'DagFoundry sets the argument "dag" itself.', "Remove it."),
         ("DF303", 12, "Expected a JSON value, found a date.", "Put quotes around it."),
+        (
+            "DF304",
+            13,
+            'DagFoundry sets the argument "retry_delay" itself.',
+            'Use task-level "retry_delay".',
+        ),
     ]
 
 

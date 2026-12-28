@@ -4,7 +4,7 @@ import re
 import zoneinfo
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from functools import cache
 from typing import Annotated, Any, TypeVar
 
@@ -12,7 +12,8 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from pydantic_core import ErrorDetails, PydanticCustomError
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
-from dagfoundry.core.wording import closest, did_you_mean, type_name, with_article
+from dagfoundry.core.duration import parse_duration
+from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.validation.schedule import schedule_problem, timetable_schedule_problem
 
@@ -20,15 +21,39 @@ SCHEMA_VERSION = 1
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
+# Airflow's own list, which tests/integration/test_operators.py compares with this one.
+TRIGGER_RULES = (
+    "all_success",
+    "all_failed",
+    "all_done",
+    "all_done_min_one_success",
+    "all_done_setup_success",
+    "all_skipped",
+    "one_success",
+    "one_failed",
+    "one_done",
+    "none_failed",
+    "none_failed_min_one_success",
+    "none_skipped",
+    "always",
+)
+# Airflow stores these numbers in 32 bits and these names in 256 characters.
+_MAX_INTEGER = 2**31 - 1
+_MAX_NAME = 256
+# Airflow adds a delay to the current time, which fails past the year 9999.
+_MAX_DURATION = timedelta(days=36500)
+
 # What each Pydantic type error expected to find.
 _EXPECTED_TYPES = {
     "string_type": "string",
     "int_type": "integer",
+    "float_type": "number",
     "bool_type": "boolean",
     "list_type": "list",
     "dict_type": "mapping",
     "model_type": "mapping",
     "date_type": "date",
+    "duration_type": "duration",
 }
 
 
@@ -119,6 +144,67 @@ def _check_tag(value: str) -> str:
     return value
 
 
+def _read_duration(value: object) -> object:
+    how = 'Write it like "5m", "1h30m" or "PT1H".'
+    if value is None:
+        raise PydanticCustomError("duration_type", "null")
+    if not isinstance(value, str):
+        # Other tools count seconds here.
+        if type(value) is int and value >= 0:
+            how = f'Write "{value}s" for seconds.'
+        found = with_article(type_name(value))
+        raise invalid_value(f"Expected a duration, found {found}.", how)
+    try:
+        duration = parse_duration(value)
+    except OverflowError:
+        duration = timedelta.max
+    if duration is None:
+        raise invalid_value(f'"{value}" is not a duration.', how)
+    if duration > _MAX_DURATION:
+        raise invalid_value(f'"{value}" is too long.', f"Use up to {_MAX_DURATION.days}d.")
+    return duration
+
+
+def _check_timeout(value: timedelta) -> timedelta:
+    if not value:
+        # Airflow reads a timeout of zero as no timeout.
+        raise invalid_value("A timeout must be longer than zero.", "Use at least 1s.")
+    return value
+
+
+def _read_multiplier(value: object) -> object:
+    if isinstance(value, bool):
+        # Older Airflow releases took a boolean here, and true meant 2.
+        raise invalid_value(
+            "Expected a number, found a boolean.",
+            "Write 2 to double the delay after each retry, or 0 to keep it the same.",
+        )
+    return value
+
+
+def _check_trigger_rule(value: str) -> str:
+    if value not in TRIGGER_RULES:
+        quoted = [f'"{rule}"' for rule in TRIGGER_RULES]
+        raise invalid_value(
+            f'Unknown trigger rule "{value}".',
+            did_you_mean(closest(value, TRIGGER_RULES)) or f"Use {one_of(quoted)}.",
+        )
+    return value
+
+
+def _check_name(value: str) -> str:
+    if not value.strip():
+        raise invalid_value("The name is empty.", "Write a name, or remove the field.")
+    if len(value) > _MAX_NAME:
+        raise invalid_value(f"The name is longer than {_MAX_NAME} characters.", "Shorten it.")
+    return value
+
+
+_Duration = Annotated[timedelta, BeforeValidator(_read_duration)]
+_PositiveInteger = Annotated[int, Field(ge=1, le=_MAX_INTEGER)]
+_Name = Annotated[str, AfterValidator(_check_name)]
+
+
 class StrictFields(BaseModel):
     """A mapping with known fields only, and no conversion between types."""
 
@@ -151,6 +237,28 @@ class TaskSettings(StrictFields):
     parameters: dict[str, Any] = Field(default={}, alias="with")
     needs: list[str] = []
     retries: Annotated[Annotated[int, Field(ge=0)] | None, _not_null("int")] = None
+    # Each of these is None where the file leaves the choice to Airflow.
+    retry_delay: Annotated[_Duration | None, _not_null("duration")] = None
+    retry_exponential_backoff: Annotated[
+        Annotated[float, BeforeValidator(_read_multiplier), Field(ge=0, allow_inf_nan=False)]
+        | None,
+        _not_null("float"),
+    ] = None
+    execution_timeout: Annotated[
+        Annotated[_Duration, AfterValidator(_check_timeout)] | None, _not_null("duration")
+    ] = None
+    trigger_rule: Annotated[
+        Annotated[str, AfterValidator(_check_trigger_rule)] | None, _not_null("string")
+    ] = None
+    pool: Annotated[_Name | None, _not_null("string")] = None
+    pool_slots: Annotated[_PositiveInteger | None, _not_null("int")] = None
+    queue: Annotated[_Name | None, _not_null("string")] = None
+    priority_weight: Annotated[
+        Annotated[int, Field(ge=-_MAX_INTEGER - 1, le=_MAX_INTEGER)] | None, _not_null("int")
+    ] = None
+    depends_on_past: Annotated[bool | None, _not_null("bool")] = None
+    max_active_tis_per_dag: Annotated[_PositiveInteger | None, _not_null("int")] = None
+    doc_md: Annotated[str | None, _not_null("string")] = None
     bindings: dict[str, str] = {}
 
 
@@ -346,6 +454,10 @@ def _describe(error: ErrorDetails) -> tuple[str, str | None]:
         return error["ctx"]["message"], error["ctx"]["suggestion"]
     if error["type"] == "greater_than_equal":
         return f"Expected {error['ctx']['ge']} or more, found {value}.", None
+    if error["type"] == "less_than_equal":
+        return f"Expected {error['ctx']['le']} or less, found {value}.", None
+    if error["type"] == "finite_number":
+        return f"Expected a finite number, found {value}.", None
     if error["type"] == "too_short":
         return "A pipeline needs at least one task.", None
     expected = _EXPECTED_TYPES[error["type"]]

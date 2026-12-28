@@ -3,12 +3,23 @@
 import json
 from collections.abc import Iterable
 from dataclasses import fields
-from datetime import date
+from datetime import date, timedelta
 
-from dagfoundry.core.models import ObjectValue, OutputRef, PipelineSpec, ScheduleSpec, TaskSpec
+from dagfoundry.core.duration import format_duration
+from dagfoundry.core.models import (
+    TASK_SETTINGS,
+    ObjectValue,
+    OutputRef,
+    PipelineSpec,
+    ScheduleSpec,
+    TaskSpec,
+)
 
 # Raise this when the layout of the JSON changes, so that a comparison can refuse an older plan.
 PLAN_VERSION = 1
+# These came after the first plans. They are left out when they are not set, so that a plan
+# without them stays the same.
+_OPTIONAL_TASK_FIELDS = {"bindings", *TASK_SETTINGS} - {"retries"}
 
 
 def render_plan(pipelines: Iterable[PipelineSpec]) -> str:
@@ -32,10 +43,13 @@ def _to_json(value: object) -> object:
         return {
             field.name: getattr(value, field.name)
             for field in fields(value)
-            if field.name != "bindings" or value.bindings.fields
+            if field.name not in _OPTIONAL_TASK_FIELDS
+            or getattr(value, field.name) not in (None, ObjectValue(()))
         }
     if isinstance(value, PipelineSpec):
         return {field.name: getattr(value, field.name) for field in fields(value)}
+    if isinstance(value, timedelta):
+        return format_duration(value)
     if isinstance(value, date):
         return value.isoformat()
     raise TypeError(f"A plan cannot hold a value of type {type(value).__name__}.")
