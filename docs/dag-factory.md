@@ -2,7 +2,7 @@
 
 [Project index](../README.md) · [Plan](plan.md) · [Comparison](comparison.md) · [Diagnostics](diagnostics.md)
 
-`dagfoundry validate` can read the files of an existing [dag-factory](https://github.com/astronomer/dag-factory) repository. Nothing has to be converted, and nothing has to be installed in Airflow.
+`dagfoundry validate` and `dagfoundry plan` can read the files of an existing [dag-factory](https://github.com/astronomer/dag-factory) repository. Nothing has to be converted, and nothing has to be installed in Airflow.
 
 ```console
 $ dagfoundry validate --from dag-factory dags/
@@ -36,6 +36,37 @@ dag-factory itself accepts a repeated key and uses the last value. The reader re
 
 A mistake in the `default` block or in a defaults file is reported once, at the place where it is written, and not once for each DAG that inherits it.
 
+## Review a change
+
+One line in a shared default can change many DAGs. `plan` compares two versions of the repository after the defaults are applied, and shows every DAG that changes. `--base` takes files or folders, so check out the old version in another folder first.
+
+```console
+$ git worktree add ../base main
+$ dagfoundry plan --from dag-factory --base ../base/dags dags
+~ DAG data_science (modified)
+    ~ task transform
+        bash_command: "echo transform" -> "echo transform --v2"
+          ../base/dags/etl.yml:14 -> dags/etl.yml:14
+    downstream tasks to review:
+      * load (upstream changed: transform)
+~ DAG machine_learning (modified)
+    ~ task transform
+        bash_command: "echo transform" -> "echo transform --v2"
+          ../base/dags/etl.yml:14 -> dags/etl.yml:14
+    downstream tasks to review:
+      * load (upstream changed: transform)
+Plan: 0 added, 2 modified, 0 removed, 0 unchanged (2 changed task(s), 2 downstream to review).
+```
+
+- Under each change are the places that introduced it in both versions, also when that is the `default` block or a `defaults.yml` file.
+- Layout, comments, quotes around a start date and the order of tasks, tags and dependencies are not changes.
+- Downstream tasks are found through `dependencies`, through task groups, and through outputs such as `+extract` or `extract.output`.
+- A change in `default_args` or in a task group is shown once for the DAG, and not on each task. Which arguments a task takes from `default_args` depends on its operator.
+- Import paths, environment variables and `__type__` objects are compared as they are written. The content of the files that they name, such as Python and SQL files, is not compared.
+- An error in either version stops the command with exit code 1. Warnings do not.
+
+Add `--format markdown` for a pull request comment or `--format json` for tools. The report shows values from your files, so check it before you post it if a file can hold a password.
+
 ## Defaults
 
 The reader applies `defaults.yml` files, the `default` block and the changes of each DAG in the way dag-factory does. The values of a DAG win, then the DAG-level fields of the defaults files, then the `default` block. For `default_args` the `default` block wins over the defaults files.
@@ -45,6 +76,8 @@ dag-factory looks for `defaults.yml` or `defaults.yaml` in the folder of a file 
 ```console
 $ dagfoundry validate --from dag-factory dags/sales --defaults-folder dags
 ```
+
+`plan` needs the folder of each version: `--defaults-folder` for the proposed one and `--base-defaults-folder` for the base.
 
 If you give only a file, the reader looks for defaults next to it.
 
@@ -81,4 +114,4 @@ The reader lists each of these with file and line as a DF401 warning, and checks
 
 The arguments of an operator are not checked at all, because that needs the operator. Neither are the values of DAG-level fields, such as whether `max_active_runs` is a number.
 
-Only `validate` reads dag-factory files today. `plan` and `export` need DagFoundry files.
+Only `validate` and `plan` read dag-factory files today. `export` needs DagFoundry files.

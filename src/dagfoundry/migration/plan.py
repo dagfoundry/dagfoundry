@@ -1,0 +1,224 @@
+"""Compare two revisions of a dag-factory repository, as `dagfoundry plan` does for pipelines."""
+
+import math
+import re
+from collections.abc import Iterable, Iterator, Mapping
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from dagfoundry.compiler.diff import (
+    DagDiff,
+    FieldChange,
+    PlanComparison,
+    TaskChange,
+    build_dag_diff,
+    changed_parts,
+    diff_dags,
+    strict_equal,
+)
+from dagfoundry.core.diagnostics import LogicalPath, SourceLocation, format_path
+from dagfoundry.migration.dagfactory import SPECIAL_KEYS, DagFactoryDag, read_dag_factory
+from dagfoundry.parsers.yaml import TaggedValue
+
+# How a TaskFlow task names a task whose output it reads: +extract or +extract["key"].
+_TASK_OUTPUT = re.compile(r"\+(\w*)(?:\[['\"].*['\"]\])?")
+# How dag-factory finds the task in a mapped value such as XcomArg(extract).
+_XCOM_ARG = re.compile(r"\(+(.*?)\)")
+# The keys that _plain adds.
+_MARKS = frozenset({"$date", "$tag", "$float"})
+
+
+def compare_dag_factory(
+    base: Iterable[Path],
+    proposed: Iterable[Path],
+    base_defaults_folder: Path | None = None,
+    defaults_folder: Path | None = None,
+) -> PlanComparison:
+    """Compare two revisions of dag-factory files, with every default merged into each DAG.
+
+    If either has an error there is no diff, and the diagnostics say why. Otherwise the
+    diagnostics are the warnings about the proposed revision.
+    """
+    before = read_dag_factory(base, base_defaults_folder)
+    after = read_dag_factory(proposed, defaults_folder)
+    if before.has_errors or after.has_errors:
+        return PlanComparison(None, (*before.diagnostics, *after.diagnostics))
+    diff = diff_dags(
+        {dag.dag_id: dag for dag in before.dags},
+        {dag.dag_id: dag for dag in after.dags},
+        _diff_dag,
+        lambda dag: dag.location,
+    )
+    return PlanComparison(diff, after.diagnostics)
+
+
+def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagDiff:
+    before, after = _normalize(base.config), _normalize(proposed.config)
+    before_tasks, after_tasks = before.pop("tasks"), after.pop("tasks")
+    modified = []
+    for task_id in sorted(before_tasks.keys() & after_tasks.keys()):
+        path = ("tasks", task_id)
+        changes = _changes(base, proposed, path, before_tasks[task_id], after_tasks[task_id])
+        if found := tuple(changes):
+            modified.append(TaskChange(task_id, found))
+    return build_dag_diff(
+        dag_id,
+        _changes(base, proposed, (), before, after),
+        modified,
+        {
+            task_id: dag.origins.get(("tasks", task_id))
+            for dag, tasks in ((base, before_tasks), (proposed, after_tasks))
+            for task_id in before_tasks.keys() ^ after_tasks.keys()
+            if task_id in tasks
+        },
+        before_tasks.keys(),
+        _dependencies(after_tasks, after["task_groups"]),
+    )
+
+
+# What dag-factory builds from a value
+
+
+def _normalize(config: Mapping[str, object]) -> dict[str, Any]:
+    """Copy a DAG so that JSON can hold it, and so that two spellings of one thing are equal."""
+    dag: dict[str, Any] = _plain(dict(config))
+    dag.setdefault("default_args", {})
+    # dag-factory reads these two from text as well.
+    for original, fields in (
+        (config, dag),
+        (config.get("default_args") or {}, dag["default_args"]),
+    ):
+        assert isinstance(original, Mapping)
+        for name in ("start_date", "end_date"):
+            value = original.get(name)
+            if isinstance(value, date) and not isinstance(value, datetime):
+                fields[name] = value.isoformat()
+    tags = dag.get("tags")
+    if isinstance(tags, list) and all(isinstance(tag, str) for tag in tags):
+        dag["tags"] = sorted(set(tags))
+    for entry in (*dag["tasks"].values(), *dag["task_groups"].values()):
+        # A list in most files, but dag-factory takes whatever it can loop over.
+        needed = entry.get("dependencies", ())
+        entry["dependencies"] = sorted({str(name) for name in needed})
+    return dag
+
+
+def _plain(value: object) -> Any:
+    """Copy a value, and mark what JSON would confuse with text."""
+    if isinstance(value, dict):
+        return {name: _plain(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, date):
+        return {"$date": value.isoformat()}
+    if isinstance(value, TaggedValue):
+        return {"$tag": value.tag, "value": value.text}
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"$float": str(value)}
+    return value
+
+
+def _dependencies(
+    tasks: Mapping[str, dict[str, Any]], groups: Mapping[str, dict[str, Any]]
+) -> dict[str, set[str]]:
+    """Return the tasks that each task needs, through its groups and the outputs it reads too."""
+    parents = {name: group.get("parent_group_name") for name, group in groups.items()}
+    members: dict[str, set[str]] = {name: set() for name in groups}
+    around: dict[str, set[str]] = {}
+    for task_id, task in tasks.items():
+        around[task_id] = set()
+        group = task.get("task_group_name")
+        while isinstance(group, str) and group in groups and group not in around[task_id]:
+            around[task_id].add(group)
+            members[group].add(task_id)
+            group = parents[group]
+
+    result: dict[str, set[str]] = {}
+    for task_id, task in tasks.items():
+        needed = {*task["dependencies"], *_outputs_read(task)}
+        for group in around[task_id]:
+            needed.update(groups[group]["dependencies"])
+        # A name that is a task and a group means the group to dag-factory.
+        result[task_id] = {
+            found for name in needed for found in members.get(name, {name}) if found in tasks
+        }
+    return result
+
+
+def _outputs_read(task: Mapping[str, Any]) -> Iterator[str]:
+    """Yield the names of the tasks whose output a task reads without naming a dependency."""
+    mapped = task.get("expand")
+    if "operator" in task:
+        for value in mapped.values() if isinstance(mapped, dict) else ():
+            if isinstance(value, str) and ".output" in value:
+                yield value.partition(".output")[0]
+            elif isinstance(value, str) and "XcomArg" in value:
+                yield from _XCOM_ARG.findall(value)[:1]
+        return
+    for fields in (task, mapped, task.get("partial")):
+        for value in fields.values() if isinstance(fields, dict) else ():
+            if isinstance(value, str) and (match := _TASK_OUTPUT.fullmatch(value)):
+                yield match[1]
+
+
+# Changes
+
+
+def _changes(
+    base: DagFactoryDag, proposed: DagFactoryDag, path: LogicalPath, before: Any, after: Any
+) -> Iterator[FieldChange]:
+    """Compare two mappings field by field, down to the smallest one that differs."""
+    for name in sorted(before.keys() | after.keys()):
+        inner = (*path, name)
+        old, new = before.get(name), after.get(name)
+        if name in before and name in after:
+            if _has_fields(old) and _has_fields(new):
+                yield from _changes(base, proposed, inner, old, new)
+                continue
+            if strict_equal(old, new):
+                continue
+        # The report already names the task, so its fields are named without it.
+        shown = inner[2:] if inner[0] == "tasks" else inner
+        yield FieldChange(
+            format_path(shown),
+            old,
+            new,
+            _places(base, inner, old, new),
+            _places(proposed, inner, new, old),
+        )
+
+
+def _has_fields(value: object) -> bool:
+    """Say whether a value is a mapping that dag-factory merges, and not an object."""
+    return isinstance(value, dict) and not value.keys() & (SPECIAL_KEYS | _MARKS)
+
+
+def _places(
+    dag: DagFactoryDag, path: LogicalPath, value: Any, other: Any
+) -> tuple[SourceLocation, ...]:
+    """Find the lines where a DAG writes what the other revision does not have."""
+    if path not in dag.origins:
+        return ()
+    parts: list[LogicalPath] = []
+    if isinstance(value, list) and isinstance(other, list):
+        written = _written(dag.config, path)
+        for index, item in enumerate(written if isinstance(written, list) else ()):
+            if _plain(item) not in other:
+                parts.append((index,))
+    else:
+        parts += (part for part, is_here, _ in changed_parts(value, other) if is_here)
+    found: list[SourceLocation] = []
+    for part in parts or [()]:
+        while (*path, *part) not in dag.origins:
+            part = part[:-1]
+        place = dag.origins[(*path, *part)]
+        if place not in found:
+            found.append(place)
+    return tuple(found)
+
+
+def _written(value: Any, path: LogicalPath) -> Any:
+    for name in path:
+        value = value[name]
+    return value

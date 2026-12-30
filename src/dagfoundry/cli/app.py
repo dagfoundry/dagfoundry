@@ -21,6 +21,7 @@ from dagfoundry.compiler.diff import (
 from dagfoundry.core.diagnostics import render_json, render_text
 from dagfoundry.exporters.python import ExportError, export_pipelines
 from dagfoundry.migration.dagfactory import DagFactoryReading, read_dag_factory
+from dagfoundry.migration.plan import compare_dag_factory
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -58,12 +59,25 @@ class SourceFormat(StrEnum):
     DAG_FACTORY = "dag-factory"
 
 
+FromOption = Annotated[
+    SourceFormat, typer.Option("--from", help="The tool that the files are written for.")
+]
+
+
 class PlanFormat(StrEnum):
     """Output format for `dagfoundry plan`."""
 
     TEXT = "text"
     JSON = "json"
     MARKDOWN = "markdown"
+
+
+def check_defaults_folder(option: str, folder: Path | None, source: SourceFormat) -> None:
+    """Refuse a folder that does not exist, or that nothing would use."""
+    if folder is not None and source is not SourceFormat.DAG_FACTORY:
+        raise typer.BadParameter("It needs --from dag-factory.", param_hint=option)
+    if folder is not None and not folder.is_dir():
+        raise typer.BadParameter(f"{folder} is not a folder.", param_hint=option)
 
 
 @app.command()
@@ -74,9 +88,7 @@ def validate(
     output_format: Annotated[
         OutputFormat, typer.Option("--format", help="Text for people or JSON for tools.")
     ] = OutputFormat.TEXT,
-    source_format: Annotated[
-        SourceFormat, typer.Option("--from", help="The tool that the files are written for.")
-    ] = SourceFormat.DAGFOUNDRY,
+    source_format: FromOption = SourceFormat.DAGFOUNDRY,
     defaults_folder: Annotated[
         Path | None,
         typer.Option(
@@ -86,15 +98,10 @@ def validate(
     ] = None,
 ) -> None:
     """Check pipeline files without Airflow, and report every error in them."""
+    check_defaults_folder("--defaults-folder", defaults_folder, source_format)
     result: Compilation | DagFactoryReading
     if source_format is SourceFormat.DAG_FACTORY:
-        if defaults_folder is not None and not defaults_folder.is_dir():
-            raise typer.BadParameter(
-                f"{defaults_folder} is not a folder.", param_hint="--defaults-folder"
-            )
         result = read_dag_factory(paths, defaults_folder)
-    elif defaults_folder is not None:
-        raise typer.BadParameter("It needs --from dag-factory.", param_hint="--defaults-folder")
     else:
         result = compile_pipelines(paths)
     if output_format is OutputFormat.JSON:
@@ -201,10 +208,31 @@ def plan(
         PlanFormat,
         typer.Option("--format", help="Text for terminal, JSON for tools, or Markdown for PRs."),
     ] = PlanFormat.TEXT,
+    source_format: FromOption = SourceFormat.DAGFOUNDRY,
+    defaults_folder: Annotated[
+        Path | None,
+        typer.Option(
+            help="For dag-factory: the defaults_config_path of the proposed files. By default "
+            "this is the folder that you give."
+        ),
+    ] = None,
+    base_defaults_folder: Annotated[
+        Path | None, typer.Option(help="The same for the base files.")
+    ] = None,
 ) -> None:
     """Compare two pipeline revisions and report direct changes and downstream impact."""
+    check_defaults_folder("--defaults-folder", defaults_folder, source_format)
+    check_defaults_folder("--base-defaults-folder", base_defaults_folder, source_format)
+    if (defaults_folder is None) != (base_defaults_folder is None):
+        raise typer.BadParameter(
+            "Give the folder of both revisions, or of neither.",
+            param_hint="--defaults-folder and --base-defaults-folder",
+        )
     try:
-        comparison = compare_paths(base, proposed)
+        if source_format is SourceFormat.DAG_FACTORY:
+            comparison = compare_dag_factory(base, proposed, base_defaults_folder, defaults_folder)
+        else:
+            comparison = compare_paths(base, proposed)
     except (OSError, ValueError) as error:
         typer.echo(f"Plan failed: {error}", err=True)
         raise typer.Exit(ExitCode.INPUT_ERRORS) from None
@@ -222,3 +250,11 @@ def plan(
         typer.echo(render_diff_markdown(comparison.diff).encode("utf-8"), nl=False)
     else:
         typer.echo(render_diff_text(comparison.diff), nl=False)
+    if warnings := len(comparison.diagnostics):
+        # Not in the report, so that tools can read it.
+        noun = "warning" if warnings == 1 else "warnings"
+        typer.echo(
+            f"The proposed files have {warnings} {noun}. "
+            f"Run dagfoundry validate --from {source_format} to see them.",
+            err=True,
+        )

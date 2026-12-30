@@ -37,6 +37,19 @@ Start with the problem a team has when it changes a shared definition. A perfect
 - **Running user code offline.** Offline validation never imports user callables or provider classes.
 - **Other authoring tools.** A visual designer, GitHub integration, a shared template catalog and AI-assisted authoring wait until the compiler is stable. See [Longer term](#longer-term).
 
+### Airflow's own YAML format
+
+Airflow 3.4.0, released on 6 November 2026, reads YAML itself. Its [YAML Dag format](https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/yaml-dags.html) uses the same `uses`, `with` and `needs` keys as the DagFoundry schema. The same release added a [Dag importer interface](https://airflow.apache.org/docs/apache-airflow/3.4.1/administration-and-deployment/dag-importers.html), which lets Airflow load another format without a Python entry file. Both are marked experimental, and the YAML importer is off by default. The [comparison](comparison.md#airflows-own-yaml-format) records what was checked on Airflow 3.4.1.
+
+**A YAML format alone is no longer a reason to adopt DagFoundry.** A DAG of plain operators in one file needs no extra package. The product decision above still holds, because it is about review and not about the file format.
+
+- **Checks need Airflow.** The importer checks a file by building the DAG, in an installation that has every operator the file names. In the recorded checks it reported one of two independent mistakes and gave a line number only for a repeated key. DagFoundry's offline checks need no Airflow and reported both mistakes with their lines.
+- **No change review.** The format's documentation describes no comparison of two revisions. That stays the main reason to use DagFoundry.
+- **No task settings shared across files.** A template belongs to one document. Teams that share defaults across DAGs still need a layer above the format.
+- **Coverage is not a lasting advantage.** The documentation lists assets, task groups, dynamic mapping and callbacks as current limitations that later releases may remove.
+
+Two decisions follow, and both are [still open](#decisions-still-open): whether DagFoundry loads through the importer interface, and whether it reads and writes Airflow's format.
+
 ## First acceptance scenario
 
 Use the [shared defaults fixture](https://github.com/astronomer/dag-factory/blob/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232/examples/dags/airflow3/example_dag_factory_default_config.yml) as the reference case. The three DAGs are `machine_learning`, `data_science` and `artificial_intelligence`. Each resolves to `extract → transform → load`. The shared task definition supplies the transformation. Each DAG supplies its own load command.
@@ -165,7 +178,8 @@ This is the proposed rule for schema changes while milestones are still landing.
 | --- | --- |
 | The reader resolves a dag-factory configuration differently from dag-factory, so a plan is wrong | Check parity against the pinned dag-factory release from v0.2. Report unsupported constructs instead of guessing |
 | Airflow 3 public interfaces change between releases | Use only the public SDK. Run the integration job for each supported release and publish the tested matrix |
-| dag-factory adds its own validation or change review | Re-check the pinned comparison at each milestone. The read-only reader keeps DagFoundry useful alongside dag-factory |
+| dag-factory adds its own validation or change review | Re-check the pinned comparison at each milestone. The read-only reader keeps DagFoundry useful alongside dag-factory. On 28 December 2026 two pull requests were open: [#904](https://github.com/astronomer/dag-factory/pull/904) makes `lint` check keys, types, operators, dependencies and cycles, and [#869](https://github.com/astronomer/dag-factory/pull/869) adds a `generate` command that writes static Python files. Neither describes a comparison of two revisions |
+| Airflow's own YAML format becomes the usual choice for new YAML pipelines and loses its current limitations | Do not compete on the file format. Keep the product on offline checks, change review and task settings shared across files, which the format does not have. Re-check the format and the importer interface at each Airflow minor release, because both are experimental. See [Airflow's own YAML format](#airflows-own-yaml-format) |
 | Versioned provider adapters cost more to maintain than expected | Keep the first-party set small and chosen from pilot workloads. Publish coverage per adapter and keep custom registration available |
 | The coverage milestone grows without limit | Ship it in increments with a published support list and reject everything else explicitly |
 | No pilot team is available | Use public dag-factory repositories for the corpus and state that the results come from public examples |
@@ -185,3 +199,5 @@ This is the proposed rule for schema changes while milestones are still landing.
 | --- | --- | --- |
 | First-party provider adapters | After the v0.2 pilot results and before v0.5 | Choose from pilot workloads. Publish separate coverage for offline schema checks, real operator construction and export |
 | Airflow 2 support | After 1.0 | Out of scope until then. Decide whether demand justifies a separate compatibility target |
+| Loading through Airflow's Dag importer interface | Before the Python API freezes at v1.0 | Keep the Python entry file as the default while the interface is experimental. Add an importer as a second way to load, so a deployment needs no entry file. Its [error type](https://github.com/apache/airflow/blob/3.4.1/task-sdk/src/airflow/sdk/importers/base.py#L173-L200) has fields for a line, a column and a suggestion, which a diagnostic can fill. Each file extension goes to one importer, so DagFoundry files and Airflow's YAML files cannot both use `.yaml` in one bundle. An importer is bounded by `dag_file_processor_timeout`, not by `dagbag_import_timeout`, so the performance target above would name that limit for this mode |
+| Airflow's own YAML as an output and an input | v0.4 for the output, with the export work. After the v0.2 reader for the input | Export a pipeline to Airflow's format when it uses only what the format supports, and refuse the rest with a diagnostic. Mark each templated value with `$t`, because the format treats every other value as literal. Read the format for `validate` and `plan` if pilot teams use it. Pin the `$schema` version, which is `2026-10-30` in Airflow 3.4.1 |
