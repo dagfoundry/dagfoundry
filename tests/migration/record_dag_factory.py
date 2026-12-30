@@ -35,7 +35,7 @@ def to_json(value: object) -> object:
 
 def record() -> dict[str, dict[str, Any]]:
     # Only this script needs dag-factory.
-    from dagfactory import dagbuilder, dagfactory, utils  # type: ignore[import-not-found]
+    from dagfactory import dagbuilder, dagfactory, utils
 
     utils.import_string = lambda path: lambda *args, **fields: StandIn(path, args, fields)
 

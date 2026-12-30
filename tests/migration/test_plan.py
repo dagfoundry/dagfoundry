@@ -234,6 +234,17 @@ def test_values_that_look_alike_are_a_change(tmp_path: Path, before: str, after:
         ("a: {decorator: x.y, partial: {p: 1}, expand: {x: +t}}", "", "a"),
         ("a: {operator: x.Y, expand: {x: t.output}}, b: {operator: x.Y, x: +t}", "", "a"),
         ("a: {operator: x.Y, expand: {x: XcomArg(t)}}", "", "a"),
+        # The task is own.t in Airflow, and an operator has to name it like that.
+        (
+            "a: {operator: x.Y, expand: {x: own.t.output}}, b: {operator: x.Y, expand: {x: t}}",
+            "own: {}",
+            "a",
+        ),
+        (
+            "a: {operator: x.Y, expand: {x: XcomArg(t)}}",
+            "own: {prefix_group_id: false}",
+            "a",
+        ),
     ],
 )
 def test_downstream_tasks_are_found_through_groups_and_outputs(
@@ -244,7 +255,7 @@ d:
   task_groups: {{{groups}}}
   tasks: {{t: {{operator: x.Y, command: OLD, task_group_name: own}}, {tasks}}}
 """
-    if "own: {}" not in groups:
+    if "own: " not in groups:
         text = text.replace(", task_group_name: own", "")
     (dag,) = compare(tmp_path, text, text.replace("OLD", "NEW")).modified_dags
     assert [item.task_id for item in dag.downstream_review] == [downstream]
