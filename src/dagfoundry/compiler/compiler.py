@@ -12,7 +12,7 @@ from dagfoundry.compiler.inheritance import DefaultsLayer, apply_defaults
 from dagfoundry.compiler.project import PROJECT_FILE, Project, ProjectFinder
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, Severity
 from dagfoundry.core.models import PipelineSpec, SourceMap
-from dagfoundry.parsers.yaml import parse_yaml
+from dagfoundry.parsers.yaml import ParsedFile, parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 from dagfoundry.validation.dependencies import check_dependencies
@@ -31,6 +31,14 @@ class CompiledPipeline:
     operations: tuple[Operation, ...] = ()
     container_runtime: Mapping[str, Any] | None = None
     classes: OperatorClasses = field(default_factory=OperatorClasses)
+    project_source: ParsedFile | None = None
+
+    def model_parameter(self, task_id: str | None, name: str) -> object:
+        """Return a parameter of a task, or None if it has no such parameter."""
+        for task in self.model.tasks:
+            if task.task_id == task_id:
+                return dict(task.parameters.fields).get(name)
+        return None
 
 
 @dataclass(frozen=True)
@@ -116,6 +124,7 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
                 operations=project.operations,
                 container_runtime=project.container_runtime,
                 classes=project.classes,
+                project_source=project.defaults.source if project.defaults else None,
             )
         )
     return Compilation(

@@ -36,7 +36,7 @@ DEFAULTS_FILES = ("defaults.yml", "defaults.yaml")
 # The top-level keys of a file that are not DAGs.
 _NOT_DAGS = ("default", "task_groups")
 # dag-factory turns a mapping with one of these keys into another value before it merges.
-_SPECIAL_KEYS = frozenset({"__type__", "__and__", "__or__", "__join__"})
+SPECIAL_KEYS = frozenset({"__type__", "__and__", "__or__", "__join__"})
 _VARIABLE = re.compile(r"\$(?:\w+|\{[^}]*\})", flags=re.ASCII)
 # What Airflow accepts as an ID.
 _ID = re.compile(r"[\w.-]{1,250}")
@@ -98,12 +98,14 @@ class DagFactoryDag:
 
     `config` has `tasks` and `task_groups` as mappings by ID, also where the file has lists.
     `origins` says where each value in it was written, which can be a file with defaults.
+    `location` is where the DAG itself is.
     """
 
     file: Path
     dag_id: str
     config: Mapping[str, object]
     origins: Mapping[LogicalPath, SourceLocation]
+    location: SourceLocation
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,8 @@ class _Node:
     path: LogicalPath
     value: object
     fields: Mapping[str, "_Node"] | None = field(default=None)
+    # Whether the value was put together from two files, so that no path leads to a part of it.
+    is_joined: bool = False
 
     @property
     def location(self) -> SourceLocation:
@@ -149,7 +153,7 @@ class _Node:
 
 
 def _node(source: ParsedFile, path: LogicalPath, value: object) -> _Node:
-    if not isinstance(value, dict) or value.keys() & _SPECIAL_KEYS:
+    if not isinstance(value, dict) or value.keys() & SPECIAL_KEYS:
         return _Node(source, path, value)
     fields = {name: _node(source, (*path, name), item) for name, item in value.items()}
     return _Node(source, path, value, fields)
@@ -273,7 +277,7 @@ class _Reader:
             if merged is not None and self._check_dag(dag_id, merged):
                 config: dict[str, object] = {"tasks": {}, "task_groups": {}}
                 config |= {name: node.data for name, node in (merged.fields or {}).items()}
-                yield DagFactoryDag(file, dag_id, config, dict(_origins(merged)))
+                yield DagFactoryDag(file, dag_id, config, dict(_origins(merged)), dag.location)
 
     # Defaults files
 
@@ -640,7 +644,7 @@ def _join_tags(first: _Node, second: _Node) -> _Node:
     if not isinstance(first.value, list) or not isinstance(second.value, list):
         return second
     unique = {str(tag): tag for tag in (*first.value, *second.value)}
-    return replace(second, value=[unique[name] for name in sorted(unique)])
+    return replace(second, value=[unique[name] for name in sorted(unique)], is_joined=True)
 
 
 def _without_other_operators(default: _Node, own: _Node) -> _Node:
@@ -695,4 +699,17 @@ def _merges_by_id(dag: _Node, default: _Node) -> _Node | None:
 def _origins(node: _Node, path: LogicalPath = ()) -> Iterator[tuple[LogicalPath, SourceLocation]]:
     for name, item in (node.fields or {}).items():
         yield (*path, name), item.location
-        yield from _origins(item, (*path, name))
+        if item.fields is not None:
+            yield from _origins(item, (*path, name))
+        elif not item.is_joined:
+            for part in _parts(item.value):
+                yield (*path, name, *part), item.source.locate((*item.path, *part))
+
+
+def _parts(value: object) -> Iterator[LogicalPath]:
+    """Yield the path of everything inside a list or a mapping."""
+    if isinstance(value, dict | list):
+        for name, item in value.items() if isinstance(value, dict) else enumerate(value):
+            yield (name,)
+            for path in _parts(item):
+                yield (name, *path)

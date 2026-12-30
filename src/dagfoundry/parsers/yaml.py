@@ -1,5 +1,6 @@
 """Read a YAML file into plain values and keep the location of every key and value."""
 
+import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -50,7 +51,10 @@ MAX_VALUES = 100_000
 
 @dataclass(frozen=True)
 class TaggedValue:
-    """A value with a tag that is kept as it is written, because reading it would run code."""
+    """A value with a tag that is kept as it is written, because reading it would run code.
+
+    `text` is the text of the value. It is JSON for a list or a mapping, whatever its layout.
+    """
 
     tag: str
     text: str
@@ -343,6 +347,8 @@ class _Builder:
 class _PyYamlBuilder(_Builder):
     """Builds the values that PyYAML would, and carries on where that is possible."""
 
+    _outlined = 0
+
     def _tag(self, node: Node) -> str:
         tag = str(node.tag)
         if isinstance(node, ScalarNode) and node.style is None:
@@ -362,7 +368,24 @@ class _PyYamlBuilder(_Builder):
             f'Tag "{tag}" is not supported. The value is not checked.',
             severity=Severity.WARNING,
         )
-        return TaggedValue(tag, node.value if isinstance(node, ScalarNode) else "")
+        is_text = isinstance(node, ScalarNode)
+        return TaggedValue(tag, node.value if is_text else json.dumps(self._outline(node, ())))
+
+    def _outline(self, node: Node, parents: tuple[Node, ...]) -> object:
+        """Return what a node holds, with each tag as text, so that a change in it can be seen."""
+        self._outlined += 1
+        # Every use of an alias counts here too.
+        if self._outlined > MAX_VALUES:
+            raise _TooManyValues
+        if isinstance(node, ScalarNode):
+            return [self._tag(node), node.value]
+        if node in parents:
+            return "loop"
+        parents = (*parents, node)
+        if isinstance(node, SequenceNode):
+            return [self._tag(node), *(self._outline(item, parents) for item in node.value)]
+        pairs = [[self._outline(part, parents) for part in pair] for pair in node.value]
+        return {self._tag(node): sorted(pairs, key=json.dumps)}
 
     def _accepts_key(self, key: ScalarNode, path: LogicalPath) -> bool:
         if not super()._accepts_key(key, path):

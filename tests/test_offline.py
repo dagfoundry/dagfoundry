@@ -30,6 +30,7 @@ finally:
     print("attempts:", attempts)
 """
 
+DAG_FACTORY = "tests/corpus/dagfactory/airflow3"
 CLI = "from dagfoundry.cli.app import app; app({arguments!r}, standalone_mode=False)"
 
 
@@ -53,6 +54,7 @@ def attempts_to_import_airflow(code: str, folder: Path) -> str:
         CLI.format(arguments=["validate", "tests/corpus"]),
         CLI.format(arguments=["validate", "tests/corpus", "--format", "json"]),
         CLI.format(arguments=["validate", "tests/corpus/dagfactory", "--from", "dag-factory"]),
+        CLI.format(arguments=["plan", "--from", "dag-factory", "--base", DAG_FACTORY, DAG_FACTORY]),
         "from dagfoundry.testing import PipelineTest; PipelineTest.load('examples/orders.yaml')",
         "from dagfoundry import DAGFactory; DAGFactory('examples')",
     ],

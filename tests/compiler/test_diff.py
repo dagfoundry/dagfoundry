@@ -10,6 +10,7 @@ from typing import Any
 
 from dagfoundry.compiler.compiler import compile_pipelines
 from dagfoundry.compiler.diff import (
+    FieldChange,
     compare_paths,
     render_diff_json,
     render_diff_markdown,
@@ -609,3 +610,71 @@ def test_pipeline_settings_and_params_are_compared_one_by_one(tmp_path: Path) ->
         ("params.size", {"default": 1, "type": "integer"}, {"default": 2, "type": "integer"}),
     ]
     assert changes(proposed, reordered) == [("params_order", ["new", "size"], ["size", "new"])]
+
+
+def test_each_change_in_a_pipeline_has_the_places_that_introduced_it(tmp_path: Path) -> None:
+    img = "ghcr.io/dagfoundry/dagfoundry-container"
+    base = _write_etl_dir(tmp_path / "base", image=f"{img}:1")
+    proposed = _write_etl_dir(
+        tmp_path / "proposed",
+        image=f"{img}:2",
+        delay_minutes=30,
+        extract_table="clients",
+        load_from="extract",
+        extra_dag=True,
+    )
+    project = proposed / "dagfoundry.yaml"
+    text = project.read_text(encoding="utf-8")
+    project.write_text(f"{text}defaults:\n  retries: 3\n", encoding="utf-8")
+
+    comparison = compare_paths([base], [proposed])
+    assert comparison.diff is not None, comparison.diagnostics
+    (dag,) = comparison.diff.modified_dags
+
+    def places(changes: tuple[FieldChange, ...]) -> dict[str, tuple[list[str], list[str]]]:
+        return {
+            change.field: (
+                [f"{Path(place.file).name}:{place.line}" for place in change.before_sources],
+                [f"{Path(place.file).name}:{place.line}" for place in change.after_sources],
+            )
+            for change in changes
+        }
+
+    image = (["dagfoundry.yaml:5"], ["dagfoundry.yaml:5"])
+    retries: tuple[list[str], list[str]] = ([], ["dagfoundry.yaml:10"])
+    assert places(dag.pipeline_changes) == {
+        "schedule": (["customer_etl.yaml:9"], ["customer_etl.yaml:9"]),
+        "container_image": image,
+    }
+    tasks = {task.task_id: places(task.changes) for task in dag.modified_tasks}
+    assert tasks["validate"] == {"retries": retries, "container_image": image}
+    assert tasks["extract"]["parameters"] == (["customer_etl.yaml:16"], ["customer_etl.yaml:16"])
+    # Only the argument that differs, and not the table beside it.
+    assert tasks["load"]["parameters"] == (["customer_etl.yaml:27"], ["customer_etl.yaml:27"])
+    assert comparison.diff.sources["orders"].file == (proposed / "orders.yaml").as_posix()
+
+
+def test_a_change_outside_the_pipeline_file_names_the_other_file(tmp_path: Path) -> None:
+    base = _write_builtin_dir(tmp_path / "base")
+    proposed = _write_builtin_dir(tmp_path / "proposed", sql="SELECT 2", callable_path="jobs:other")
+    comparison = compare_paths([base], [proposed])
+    assert comparison.diff is not None
+    text = render_diff_text(comparison.diff)
+    old, new = base.as_posix(), proposed.as_posix()
+    assert f"{old}/sql/extract.sql -> {new}/sql/extract.sql\n" in text
+    assert f"{old}/dagfoundry.yaml:3 -> {new}/dagfoundry.yaml:3\n" in text
+
+
+def test_a_saved_plan_has_no_places(tmp_path: Path) -> None:
+    saved = tmp_path / "base.json"
+    base = _write_builtin_dir(tmp_path / "base")
+    saved.write_text(render_plan(p.model for p in compile_pipelines([base]).pipelines), "utf-8")
+    pipeline = base / "customers.yaml"
+    text = pipeline.read_text(encoding="utf-8")
+    pipeline.write_text(text.replace("publish.py", "other.py"), encoding="utf-8")
+    comparison = compare_paths([saved], [base])
+    assert comparison.diff is not None
+    report = json.loads(render_diff_json(comparison.diff))
+    (change,) = report["modified_dags"][0]["modified_tasks"][-1]["changes"]
+    assert change["before_sources"] == []
+    assert change["after_sources"] == [{"file": pipeline.as_posix(), "line": 20}]

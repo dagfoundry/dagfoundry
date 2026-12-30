@@ -114,8 +114,11 @@ $ dagfoundry plan --base ../base/pipelines pipelines
 ~ DAG customer_pipeline (modified)
     ~ task transform
         parameters: {"command": "python transform.py"} -> {"command": "python transform_v2.py"}
+          ../base/pipelines/customer.yaml:23 -> pipelines/customer.yaml:23
 Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstream to review).
 ```
+
+Under each change are the places that introduced it, in the base and in the proposed version. For an inherited value that is the line in the `defaults` block, which can be in `dagfoundry.yaml`. `(not set)` means that no file of that version writes the field. An added or removed DAG or task has its place behind its name. A saved plan has no places.
 
 Add `--format markdown` for a pull request comment or `--format json` for tools. A base that is missing or has errors stops the command with exit code 1.
 
@@ -131,7 +134,7 @@ Add `--format markdown` for a pull request comment or `--format json` for tools.
 
 For an environment variable under `container_runtime`, the report says that it changed and never shows the value. Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
 
-Showing the line that introduced an inherited change is **planned**. The [interactive comparison](change-impact.html) demonstrates it.
+To compare two versions of a dag-factory repository, see [Check dag-factory files](dag-factory.md#review-a-change).
 
 ### Export Python files
 
@@ -165,6 +168,7 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
 | `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
 | `dagfoundry plan --base ../base/pipelines pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
+| `dagfoundry plan --from dag-factory --base ../base/dags dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
 | `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |
 
 These are planned.
