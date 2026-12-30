@@ -73,7 +73,7 @@ def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagD
             if task_id in tasks
         },
         before_tasks.keys(),
-        _dependencies(after_tasks, after["task_groups"]),
+        find_dependencies(proposed.config),
     )
 
 
@@ -119,10 +119,30 @@ def _plain(value: object) -> Any:
     return value
 
 
-def _dependencies(
-    tasks: Mapping[str, dict[str, Any]], groups: Mapping[str, dict[str, Any]]
-) -> dict[str, set[str]]:
+def airflow_task_ids(config: Mapping[str, object]) -> dict[str, str]:
+    """Return the ID of each task in Airflow, which starts with the names of its groups."""
+    dag = _normalize(config)
+    groups: dict[str, dict[str, Any]] = dag["task_groups"]
+
+    def full_id(name: str, group: object, inside: frozenset[str]) -> str:
+        if not isinstance(group, str) or group not in groups or group in inside:
+            return name
+        if not groups[group].get("prefix_group_id", True):
+            return name
+        parent = groups[group].get("parent_group_name")
+        return f"{full_id(group, parent, inside | {group})}.{name}"
+
+    return {
+        task_id: full_id(task_id, task.get("task_group_name"), frozenset())
+        for task_id, task in dag["tasks"].items()
+    }
+
+
+def find_dependencies(config: Mapping[str, object]) -> dict[str, set[str]]:
     """Return the tasks that each task needs, through its groups and the outputs it reads too."""
+    dag = _normalize(config)
+    tasks: dict[str, dict[str, Any]] = dag["tasks"]
+    groups: dict[str, dict[str, Any]] = dag["task_groups"]
     parents = {name: group.get("parent_group_name") for name, group in groups.items()}
     members: dict[str, set[str]] = {name: set() for name in groups}
     around: dict[str, set[str]] = {}
@@ -134,15 +154,21 @@ def _dependencies(
             members[group].add(task_id)
             group = parents[group]
 
+    # An operator names the output of a task by its ID in Airflow, and a TaskFlow task does not.
+    by_airflow_id = {full_id: task_id for task_id, full_id in airflow_task_ids(config).items()}
     result: dict[str, set[str]] = {}
     for task_id, task in tasks.items():
-        needed = {*task["dependencies"], *_outputs_read(task)}
+        needed = set(task["dependencies"])
         for group in around[task_id]:
             needed.update(groups[group]["dependencies"])
         # A name that is a task and a group means the group to dag-factory.
         result[task_id] = {
             found for name in needed for found in members.get(name, {name}) if found in tasks
         }
+        outputs = _outputs_read(task)
+        if "operator" in task:
+            outputs = (by_airflow_id.get(name, "") for name in outputs)
+        result[task_id].update(name for name in outputs if name in tasks)
     return result
 
 

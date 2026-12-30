@@ -742,6 +742,83 @@
     }
    }
   },
+  "rules/grouped_outputs.yml": {
+   "grouped_outputs": {
+    "catchup": false,
+    "default_args": {
+     "depends_on_past": false,
+     "owner": "root",
+     "retries": 1
+    },
+    "max_active_runs": 3,
+    "params": {
+     "a": "root",
+     "b": "root"
+    },
+    "tags": [
+     "root",
+     "shared"
+    ],
+    "task_groups": {
+     "flat": {
+      "parent_group_name": "outer",
+      "prefix_group_id": false
+     },
+     "inner": {
+      "parent_group_name": "outer"
+     },
+     "outer": {
+      "dependencies": [
+       "start"
+      ]
+     }
+    },
+    "tasks": {
+     "end": {
+      "bash_command": "date",
+      "dependencies": [
+       "outer",
+       "reads_nested"
+      ],
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "first": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "inner"
+     },
+     "reads_nested": {
+      "expand": {
+       "bash_command": "outer.inner.first.output"
+      },
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "reads_unprefixed": {
+      "expand": {
+       "bash_command": "XcomArg(unprefixed)"
+      },
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "second": {
+      "bash_command": "date",
+      "dependencies": [
+       "first"
+      ],
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "inner"
+     },
+     "start": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "unprefixed": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "flat"
+     }
+    }
+   }
+  },
   "rules/list_over_list.yml": {
    "list_over_list": {
     "catchup": false,
@@ -1950,6 +2027,83 @@
      "t": {
       "operator": "a.B",
       "task_group_name": "h"
+     }
+    }
+   }
+  },
+  "rules/grouped_outputs.yml": {
+   "grouped_outputs": {
+    "catchup": false,
+    "default_args": {
+     "depends_on_past": false,
+     "owner": "root",
+     "retries": 1
+    },
+    "max_active_runs": 3,
+    "params": {
+     "a": "root",
+     "b": "root"
+    },
+    "tags": [
+     "root",
+     "shared"
+    ],
+    "task_groups": {
+     "flat": {
+      "parent_group_name": "outer",
+      "prefix_group_id": false
+     },
+     "inner": {
+      "parent_group_name": "outer"
+     },
+     "outer": {
+      "dependencies": [
+       "start"
+      ]
+     }
+    },
+    "tasks": {
+     "end": {
+      "bash_command": "date",
+      "dependencies": [
+       "outer",
+       "reads_nested"
+      ],
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "first": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "inner"
+     },
+     "reads_nested": {
+      "expand": {
+       "bash_command": "outer.inner.first.output"
+      },
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "reads_unprefixed": {
+      "expand": {
+       "bash_command": "XcomArg(unprefixed)"
+      },
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "second": {
+      "bash_command": "date",
+      "dependencies": [
+       "first"
+      ],
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "inner"
+     },
+     "start": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator"
+     },
+     "unprefixed": {
+      "bash_command": "date",
+      "operator": "airflow.providers.standard.operators.bash.BashOperator",
+      "task_group_name": "flat"
      }
     }
    }

@@ -42,6 +42,10 @@ The table describes the reviewed commit. On 28 December 2026 version 1.1.0, rele
 
 Neither describes a comparison of two revisions.
 
+### How this is checked
+
+For the files in its corpus, the DagFoundry reader resolves the same DAGs that dag-factory builds at the reviewed commit in Airflow 3.4.1. [The page on dag-factory files](dag-factory.md#how-the-reader-is-compared-with-dag-factory) lists what the test compares and which values the reader leaves as they are written.
+
 ## A proposed configuration change
 
 A two-task DAG Factory example using the [Airflow 3 Bash pattern](https://github.com/astronomer/dag-factory/blob/2e2ca5ef312bd2e6615e4f65a073d7d1418d0232/examples/dags/airflow3/example_dag_factory_default_args.yml#L1-L23) might look like this.

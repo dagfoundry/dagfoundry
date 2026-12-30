@@ -94,6 +94,29 @@ The merge rules are those of dag-factory at commit [`2e2ca5e`](https://github.co
 
 Where the release could give another DAG, the reader adds the warning DF402. There is at most one for each file.
 
+## How the reader is compared with dag-factory
+
+A plan is only useful if the reader resolves a file as dag-factory does. With each change to DagFoundry, a test builds 24 files with dag-factory at commit `2e2ca5e` in Airflow 3.4.1: its own Airflow 3 examples, and files for the merge rules that the examples do not reach. It compares the real DAGs with what the reader resolved.
+
+- DAG IDs and task IDs
+- What runs before each task, also through task groups and outputs
+- Operator classes and their arguments, with those from `default_args`
+- Schedules and every other DAG-level field
+
+No difference is left. A weekly job repeats the comparison with the newest release of dag-factory. It skips the files with a DF402 warning while the release still has the older rules, and a file with a DAG that Airflow refuses, because release 1.1.0 then builds no DAG of that file.
+
+The reader leaves these values as they are written, because working them out needs the environment, your code or Airflow. The test does that step itself before it compares.
+
+| Value | In the reader |
+| --- | --- |
+| Environment variables | `$NAME` or `${NAME}` |
+| Operators, decorators, callables, callbacks and macros | The import path |
+| A callable from a file | The `_name` and `_file` fields |
+| `__type__` objects and `__join__` | The mapping |
+| `start_date` and `end_date` | The date or a text such as `2 days`, without the time zone |
+| The output of another task | A text such as `+extract` or `extract.output` |
+| The ID of a task in a group | The short ID, without the names of the groups |
+
 ## What the reader does not check
 
 The reader lists each of these with file and line as a DF401 warning, and checks the rest of the file.

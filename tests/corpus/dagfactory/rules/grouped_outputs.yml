@@ -1,0 +1,32 @@
+# Airflow puts the names of the groups before the ID of a task, and dag-factory finds the output of
+# a task by that ID. Dependencies use the short one.
+grouped_outputs:
+  task_groups:
+    outer: {dependencies: [start]}
+    inner: {parent_group_name: outer}
+    flat: {prefix_group_id: false, parent_group_name: outer}
+  tasks:
+    start: {operator: airflow.providers.standard.operators.bash.BashOperator, bash_command: date}
+    first:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: date
+      task_group_name: inner
+    second:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: date
+      task_group_name: inner
+      dependencies: [first]
+    unprefixed:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: date
+      task_group_name: flat
+    reads_nested:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      expand: {bash_command: outer.inner.first.output}
+    reads_unprefixed:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      expand: {bash_command: XcomArg(unprefixed)}
+    end:
+      operator: airflow.providers.standard.operators.bash.BashOperator
+      bash_command: date
+      dependencies: [outer, reads_nested]
