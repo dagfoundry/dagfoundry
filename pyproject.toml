@@ -30,6 +30,8 @@ dagfoundry = "dagfoundry.cli.__main__:main"
 [dependency-groups]
 dev = [
     "hypothesis>=6.179",
+    # Compares the schemas for editors with the checks of the validate command.
+    "jsonschema>=4.25",
     "mypy>=2.5",
     "pytest>=9.2",
     "ruff>=0.17.8",
@@ -53,6 +55,9 @@ airflow = { requires-python = "==3.13.*" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+dagfoundry = ["schemas/*.json"]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100
@@ -71,7 +76,7 @@ strict = true
 
 # The offline checks run without Airflow or plugins, so their names have no types there.
 [[tool.mypy.overrides]]
-module = ["airflow.*", "dagfactory.*", "dagfoundry_plugins.*"]
+module = ["airflow.*", "dagfactory.*", "dagfoundry_plugins.*", "jsonschema.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

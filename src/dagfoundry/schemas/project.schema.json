@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Selects the schema. Only 1 exists.",
+      "type": "integer"
+    },
+    "callables": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The Python callables that python.call@1 tasks can use, each as package.module:function, by name.",
+      "type": "object"
+    },
+    "operators": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The operator classes that airflow.operator@1 tasks can use, each as package.module.ClassName, by name. Without this field every class is allowed.",
+      "type": "object"
+    },
+    "catalogs": {
+      "description": "The paths of the catalogs of container operations. They start at the folder of this file.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "container_runtime": {
+      "description": "How the deployment runs container operations.",
+      "type": "object"
+    },
+    "defaults": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProjectDefaults"
+        }
+      ],
+      "description": "Settings for every task of the project that neither the task nor its pipeline sets."
+    },
+    "sensitive_names": {
+      "description": "More names whose values no report shows, such as *_dsn.",
+      "items": {
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "type": "object",
+  "definitions": {
+    "ProjectDefaults": {
+      "additionalProperties": false,
+      "properties": {
+        "retries": {
+          "description": "How often Airflow tries a failed task again.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retry_delay": {
+          "description": "How long to wait before a retry, such as 5m.",
+          "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+          "type": "string"
+        },
+        "retry_exponential_backoff": {
+          "description": "What to multiply the delay by after each retry. 0 keeps it the same.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "execution_timeout": {
+          "description": "The longest that one try can take, such as 1h30m.",
+          "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+          "type": "string"
+        },
+        "trigger_rule": {
+          "description": "Which results of the tasks before it let the task start.",
+          "enum": [
+            "all_success",
+            "all_failed",
+            "all_done",
+            "all_done_min_one_success",
+            "all_done_setup_success",
+            "all_skipped",
+            "one_success",
+            "one_failed",
+            "one_done",
+            "none_failed",
+            "none_failed_min_one_success",
+            "none_skipped",
+            "always"
+          ],
+          "type": "string"
+        },
+        "pool": {
+          "description": "The Airflow pool that limits how many tasks run at a time.",
+          "maxLength": 256,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "pool_slots": {
+          "description": "How many slots of the pool the task takes.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue": {
+          "description": "The queue of the workers that run the task.",
+          "maxLength": 256,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "priority_weight": {
+          "description": "Which waiting task starts first. A higher number goes first.",
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "depends_on_past": {
+          "description": "Whether the task waits for its own success in the previous run.",
+          "type": "boolean"
+        },
+        "max_active_tis_per_dag": {
+          "description": "How many runs of the DAG can run this task at a time.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "doc_md": {
+          "description": "Notes on the task in Markdown. This is the text, never the path of a file.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+}

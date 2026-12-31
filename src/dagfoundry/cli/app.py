@@ -19,6 +19,8 @@ from dagfoundry.compiler.diff import (
     render_diff_markdown,
     render_diff_text,
 )
+from dagfoundry.compiler.editor import editor_schemas, render_schema
+from dagfoundry.compiler.project import read_project
 from dagfoundry.compiler.revision import read_revision
 from dagfoundry.compiler.risk import ChangeClass
 from dagfoundry.core.diagnostics import render_json, render_text
@@ -137,6 +139,38 @@ def init(
             ) from None
         typer.echo(f"Created {file}")
     typer.echo(f"\nNext: dagfoundry validate {folder / 'pipelines'}")
+
+
+@app.command()
+def schema(
+    folder: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            help="A folder of the project. Its dagfoundry.yaml, there or in a folder above, gives "
+            "the catalogs, callables and operator classes.",
+        ),
+    ],
+    output: Annotated[
+        Path, typer.Option("--output", "-o", help="Folder to write the two schemas to.")
+    ],
+) -> None:
+    """Write JSON Schemas, which let an editor complete and check the files of a project."""
+    project, diagnostics = read_project(folder)
+    if diagnostics:
+        render_text(diagnostics, Console(), "No files were written.")
+        raise typer.Exit(ExitCode.INPUT_ERRORS)
+    for name, content in editor_schemas(project).items():
+        file = output / name
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+            file.write_text(render_schema(content), encoding="utf-8", newline="\n")
+        except OSError as error:
+            raise typer.BadParameter(
+                f"Cannot write {file}: {error.strerror}.", param_hint="--output"
+            ) from None
+        typer.echo(f"Wrote {file}")
 
 
 @app.command()

@@ -1,0 +1,864 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Selects the schema. Only 1 exists.",
+      "type": "integer"
+    },
+    "pipeline": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PipelineSettings"
+        }
+      ],
+      "description": "The settings of the DAG."
+    },
+    "defaults": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/TaskDefaults"
+        }
+      ],
+      "description": "Settings for every task in the file that does not set them itself."
+    },
+    "tasks": {
+      "additionalProperties": {
+        "$ref": "#/definitions/TaskSettings"
+      },
+      "description": "The tasks, by task ID. Their order has no meaning.",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[\\w-]{1,250}$"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "version",
+    "pipeline",
+    "tasks"
+  ],
+  "type": "object",
+  "definitions": {
+    "ParamSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "The type of the value.",
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ],
+          "type": "string"
+        },
+        "enum": {
+          "description": "The values that are allowed.",
+          "items": {},
+          "type": "array"
+        },
+        "minimum": {
+          "description": "The lowest number that is allowed.",
+          "type": "number"
+        },
+        "maximum": {
+          "description": "The highest number that is allowed.",
+          "type": "number"
+        },
+        "default": {
+          "description": "The value if nobody sets one. Null makes the param optional. A pipeline with a schedule needs a default for every param."
+        },
+        "description": {
+          "description": "The text that Airflow shows in its trigger form.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "PipelineSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The DAG ID.",
+          "pattern": "^[\\w.-]{1,250}$",
+          "type": "string"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "enum": [
+                "@once",
+                "@continuous",
+                "@hourly",
+                "@daily",
+                "@weekly",
+                "@monthly",
+                "@quarterly",
+                "@yearly"
+              ],
+              "type": "string"
+            },
+            {
+              "pattern": "^\\s*[^@\\s]\\S*(\\s+\\S+){4}\\s*$",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "uses": {
+                  "const": "exchange.nyse@1"
+                },
+                "with": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "delay_minutes": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "extra_holidays": {
+                      "items": {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "extra_working_days": {
+                      "items": {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "include_special_closures": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "uses"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "uses": {
+                  "const": "exchange.nse@1"
+                },
+                "with": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "delay_minutes": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "extra_holidays": {
+                      "items": {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "extra_working_days": {
+                      "items": {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "uses"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Five cron fields, a preset such as @daily, a timetable, or null for no schedule."
+        },
+        "start_date": {
+          "description": "The first day of the schedule, such as 2026-01-31.",
+          "format": "date",
+          "type": "string"
+        },
+        "timezone": {
+          "default": "UTC",
+          "description": "The time zone of the schedule and the dates, such as Europe/Paris.",
+          "type": "string"
+        },
+        "catchup": {
+          "default": false,
+          "description": "Whether Airflow runs the intervals between the start date and now.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "The owner of every task.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Labels to filter by in Airflow.",
+          "items": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "A short text that Airflow shows next to the DAG.",
+          "type": "string"
+        },
+        "doc_md": {
+          "description": "Notes on the DAG in Markdown. This is the text, never the path of a file.",
+          "type": "string"
+        },
+        "end_date": {
+          "description": "The last day of the schedule.",
+          "format": "date",
+          "type": "string"
+        },
+        "max_active_runs": {
+          "default": 16,
+          "description": "How many runs of the DAG can be active at a time.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_active_tasks": {
+          "default": 16,
+          "description": "How many tasks of one run can be active at a time.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "dagrun_timeout": {
+          "description": "The longest that a run can take, such as 2h.",
+          "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+          "type": "string"
+        },
+        "is_paused_upon_creation": {
+          "default": true,
+          "description": "Whether a new DAG starts paused.",
+          "type": "boolean"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ParamSettings"
+          },
+          "description": "Values that a person can set when they trigger a run, by name.",
+          "propertyNames": {
+            "pattern": "^[\\w-]{1,250}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "schedule",
+        "start_date"
+      ],
+      "type": "object"
+    },
+    "TaskDefaults": {
+      "additionalProperties": false,
+      "properties": {
+        "retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How often Airflow tries a failed task again."
+        },
+        "retry_delay": {
+          "anyOf": [
+            {
+              "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long to wait before a retry, such as 5m."
+        },
+        "retry_exponential_backoff": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What to multiply the delay by after each retry. 0 keeps it the same."
+        },
+        "execution_timeout": {
+          "anyOf": [
+            {
+              "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The longest that one try can take, such as 1h30m."
+        },
+        "trigger_rule": {
+          "anyOf": [
+            {
+              "enum": [
+                "all_success",
+                "all_failed",
+                "all_done",
+                "all_done_min_one_success",
+                "all_done_setup_success",
+                "all_skipped",
+                "one_success",
+                "one_failed",
+                "one_done",
+                "none_failed",
+                "none_failed_min_one_success",
+                "none_skipped",
+                "always"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which results of the tasks before it let the task start."
+        },
+        "pool": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Airflow pool that limits how many tasks run at a time."
+        },
+        "pool_slots": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many slots of the pool the task takes."
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The queue of the workers that run the task."
+        },
+        "priority_weight": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which waiting task starts first. A higher number goes first."
+        },
+        "depends_on_past": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the task waits for its own success in the previous run."
+        },
+        "max_active_tis_per_dag": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many runs of the DAG can run this task at a time."
+        },
+        "doc_md": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Notes on the task in Markdown. This is the text, never the path of a file."
+        }
+      },
+      "type": "object"
+    },
+    "TaskSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How often Airflow tries a failed task again."
+        },
+        "retry_delay": {
+          "anyOf": [
+            {
+              "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long to wait before a retry, such as 5m."
+        },
+        "retry_exponential_backoff": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What to multiply the delay by after each retry. 0 keeps it the same."
+        },
+        "execution_timeout": {
+          "anyOf": [
+            {
+              "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The longest that one try can take, such as 1h30m."
+        },
+        "trigger_rule": {
+          "anyOf": [
+            {
+              "enum": [
+                "all_success",
+                "all_failed",
+                "all_done",
+                "all_done_min_one_success",
+                "all_done_setup_success",
+                "all_skipped",
+                "one_success",
+                "one_failed",
+                "one_done",
+                "none_failed",
+                "none_failed_min_one_success",
+                "none_skipped",
+                "always"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which results of the tasks before it let the task start."
+        },
+        "pool": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Airflow pool that limits how many tasks run at a time."
+        },
+        "pool_slots": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many slots of the pool the task takes."
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The queue of the workers that run the task."
+        },
+        "priority_weight": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which waiting task starts first. A higher number goes first."
+        },
+        "depends_on_past": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the task waits for its own success in the previous run."
+        },
+        "max_active_tis_per_dag": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many runs of the DAG can run this task at a time."
+        },
+        "doc_md": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Notes on the task in Markdown. This is the text, never the path of a file."
+        },
+        "uses": {
+          "description": "The operation and its major version, such as shell.run@1.",
+          "type": "string",
+          "anyOf": [
+            {
+              "enum": [
+                "empty.run@1",
+                "shell.run@1",
+                "sql.execute@1",
+                "python.call@1",
+                "airflow.operator@1"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "with": {
+          "description": "The parameters of the operation.",
+          "type": "object"
+        },
+        "needs": {
+          "description": "The IDs of the tasks that come before this one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bindings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The names of the deployed resources that a container operation uses.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "uses"
+      ],
+      "type": "object",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "empty.run@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "empty.run@1",
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "shell.run@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "shell.run@1",
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "description": "The command to run. It runs in the folder of the pipeline file."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "command"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "sql.execute@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "sql.execute@1",
+                "type": "object",
+                "properties": {
+                  "connection": {
+                    "type": "string",
+                    "description": "The Airflow connection ID."
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "SQL text, or the path to a .sql file. The path starts at the folder of the pipeline file."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "connection",
+                  "query"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "python.call@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "python.call@1",
+                "type": "object",
+                "properties": {
+                  "callable": {
+                    "type": "string",
+                    "description": "The name of the callable in dagfoundry.yaml."
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "description": "The arguments to pass, by name."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "callable"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "airflow.operator@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "airflow.operator@1",
+                "type": "object",
+                "properties": {
+                  "class": {
+                    "type": "string",
+                    "description": "The import path of the operator class, or its name in dagfoundry.yaml."
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "dag",
+                          "task_id",
+                          "retries",
+                          "retry_delay",
+                          "retry_exponential_backoff",
+                          "execution_timeout",
+                          "trigger_rule",
+                          "pool",
+                          "pool_slots",
+                          "queue",
+                          "priority_weight",
+                          "depends_on_past",
+                          "max_active_tis_per_dag",
+                          "doc_md"
+                        ]
+                      }
+                    },
+                    "description": "The arguments of the constructor of the class, by name."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "class"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

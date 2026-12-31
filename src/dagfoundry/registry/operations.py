@@ -32,6 +32,8 @@ class Parameter:
     required: bool = True
     # The keys that a mapping cannot have, because DagFoundry sets them.
     reserved: tuple[str, ...] = ()
+    # What it means, for an editor to show.
+    description: str | None = None
 
 
 @dataclass(frozen=True)

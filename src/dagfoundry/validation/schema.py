@@ -14,20 +14,29 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
     ValidationError,
     ValidationInfo,
+    WithJsonSchema,
     field_validator,
 )
-from pydantic_core import ErrorDetails, PydanticCustomError
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, ErrorDetails, PydanticCustomError, core_schema
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
-from dagfoundry.core.duration import parse_duration
+from dagfoundry.core.duration import DURATION_PATTERN, parse_duration
 from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX_ACTIVE_TASKS
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.operations import json_problems
 from dagfoundry.registry.redaction import Redaction
-from dagfoundry.validation.schedule import schedule_problem, timetable_schedule_problem
+from dagfoundry.validation.schedule import (
+    PRESETS,
+    TIMETABLE_PARAMETERS,
+    schedule_problem,
+    timetable_schedule_problem,
+)
 
 SCHEMA_VERSION = 1
 
@@ -109,15 +118,40 @@ def _identifier(kind: str, pattern: str, characters: str) -> AfterValidator:
     return AfterValidator(check)
 
 
-def _not_null(expected: str) -> BeforeValidator:
+def _matching(pattern: str) -> WithJsonSchema:
+    # In JSON Schema, \w has only the ASCII letters too.
+    return WithJsonSchema({"type": "string", "pattern": f"^{pattern}$"})
+
+
+@dataclass(frozen=True)
+class _NotNull:
     """Refuse null for an optional field, whose default is None."""
 
-    def check(value: object) -> object:
+    expected: str
+
+    def _check(self, value: object) -> object:
         if value is None:
-            raise PydanticCustomError(f"{expected}_type", "null")
+            raise PydanticCustomError(f"{self.expected}_type", "null")
         return value
 
-    return BeforeValidator(check)
+    def __get_pydantic_core_schema__(
+        self, source: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        return core_schema.no_info_before_validator_function(self._check, handler(source))
+
+    def __get_pydantic_json_schema__(
+        self, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        return _without_null(handler(schema))
+
+
+def _without_null(schema: JsonSchemaValue) -> JsonSchemaValue:
+    """Remove null from what the JSON Schema of a field accepts."""
+    if "anyOf" not in schema:
+        return schema
+    others = [option for option in schema["anyOf"] if option != {"type": "null"}]
+    rest = {key: value for key, value in schema.items() if key != "anyOf"}
+    return {**rest, **others[0]} if len(others) == 1 else {**rest, "anyOf": others}
 
 
 def _check_schedule(value: object) -> object:
@@ -340,9 +374,65 @@ def _quoted(value: object) -> str:
     return f'"{value}"' if isinstance(value, str) else str(value)
 
 
-_Duration = Annotated[timedelta, BeforeValidator(_read_duration)]
+_DATE_SCHEMA = {"type": "string", "format": "date"}
+_TIMETABLE_PARAMETER_SCHEMAS: Mapping[str, JsonSchemaValue] = {
+    "delay_minutes": {"type": "integer", "minimum": 0},
+    "extra_holidays": {"type": "array", "items": _DATE_SCHEMA},
+    "extra_working_days": {"type": "array", "items": _DATE_SCHEMA},
+    "include_special_closures": {"type": "boolean"},
+}
+
+
+def _schedule_schema() -> JsonSchemaValue:
+    """Describe a schedule to an editor. The numbers in a cron expression are not checked there."""
+    timetables = [
+        {
+            "type": "object",
+            "properties": {
+                "uses": {"const": uses},
+                "with": {
+                    "type": "object",
+                    "properties": {
+                        name: _TIMETABLE_PARAMETER_SCHEMAS[name] for name in sorted(parameters)
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["uses"],
+            "additionalProperties": False,
+        }
+        for uses, parameters in TIMETABLE_PARAMETERS.items()
+    ]
+    five_fields = r"^\s*[^@\s]\S*(\s+\S+){4}\s*$"
+    return {
+        "anyOf": [
+            {"type": "string", "enum": list(PRESETS)},
+            {"type": "string", "pattern": five_fields},
+            *timetables,
+            {"type": "null"},
+        ]
+    }
+
+
+# WithJsonSchema tells an editor what the check beside it accepts. It can say less than the check,
+# but never refuse a value that the check accepts.
+_Duration = Annotated[
+    timedelta,
+    BeforeValidator(_read_duration),
+    WithJsonSchema({"type": "string", "pattern": DURATION_PATTERN}),
+]
+_DAG_ID = r"[\w.-]{1,250}"
+_KEY = r"[\w-]{1,250}"
+_DagId = Annotated[str, _identifier("DAG ID", _DAG_ID, '"_", "-" and "."'), _matching(_DAG_ID)]
+_ParamName = Annotated[str, _identifier("param name", _KEY, '"_" and "-"'), _matching(_KEY)]
+_TaskId = Annotated[str, _identifier("task ID", _KEY, '"_" and "-"'), _matching(_KEY)]
+_Version = Annotated[int, WithJsonSchema({"type": "integer", "const": SCHEMA_VERSION})]
 _PositiveInteger = Annotated[int, Field(ge=1, le=_MAX_INTEGER)]
-_Name = Annotated[str, AfterValidator(_check_name)]
+_Name = Annotated[
+    str,
+    AfterValidator(_check_name),
+    WithJsonSchema({"type": "string", "pattern": r"\S", "maxLength": _MAX_NAME}),
+]
 _Timeout = Annotated[_Duration, AfterValidator(_check_timeout)]
 
 
@@ -362,41 +452,53 @@ class ScheduleSettings(StrictFields):
 class ParamSettings(StrictFields):
     """The fields of one param. Each check can use the fields above it."""
 
-    type: Annotated[str, AfterValidator(_check_param_type)]
+    type: Annotated[
+        str,
+        AfterValidator(_check_param_type),
+        WithJsonSchema({"type": "string", "enum": list(PARAM_TYPES)}),
+    ]
     enum: Annotated[
-        Annotated[list[Any], AfterValidator(_check_allowed_values)] | None, _not_null("list")
+        Annotated[list[Any], AfterValidator(_check_allowed_values)] | None, _NotNull("list")
     ] = None
-    minimum: Annotated[Any, AfterValidator(_check_limit)] = None
-    maximum: Annotated[Any, AfterValidator(_check_limit)] = None
+    minimum: Annotated[Any, AfterValidator(_check_limit), WithJsonSchema({"type": "number"})] = None
+    maximum: Annotated[Any, AfterValidator(_check_limit), WithJsonSchema({"type": "number"})] = None
     default: Annotated[Any, AfterValidator(_check_default)] = None
-    description: Annotated[str | None, _not_null("string")] = None
+    description: Annotated[str | None, _NotNull("string")] = None
 
 
 class PipelineSettings(StrictFields):
     """The fields under `pipeline`."""
 
-    name: Annotated[str, _identifier("DAG ID", r"[\w.-]{1,250}", '"_", "-" and "."')]
-    schedule: Annotated[str | ScheduleSettings | None, BeforeValidator(_check_schedule)]
+    name: _DagId
+    schedule: Annotated[
+        str | ScheduleSettings | None,
+        BeforeValidator(_check_schedule),
+        WithJsonSchema(_schedule_schema()),
+    ]
     start_date: Annotated[date, BeforeValidator(_read_date)]
     timezone: Annotated[str, AfterValidator(_check_time_zone)] = "UTC"
     catchup: bool = False
-    owner: Annotated[str | None, _not_null("string")] = None
-    tags: list[Annotated[str, AfterValidator(_check_tag)]] = []
-    description: Annotated[str | None, _not_null("string")] = None
-    doc_md: Annotated[str | None, _not_null("string")] = None
+    owner: Annotated[str | None, _NotNull("string")] = None
+    tags: list[
+        Annotated[
+            str,
+            AfterValidator(_check_tag),
+            WithJsonSchema({"type": "string", "maxLength": 100}),
+        ]
+    ] = []
+    description: Annotated[str | None, _NotNull("string")] = None
+    doc_md: Annotated[str | None, _NotNull("string")] = None
     end_date: Annotated[
         Annotated[date, BeforeValidator(_read_date), AfterValidator(_check_end_date)] | None,
-        _not_null("date"),
+        _NotNull("date"),
     ] = None
     max_active_runs: Annotated[_PositiveInteger, AfterValidator(_check_active_runs)] = (
         MAX_ACTIVE_RUNS
     )
     max_active_tasks: _PositiveInteger = MAX_ACTIVE_TASKS
-    dagrun_timeout: Annotated[_Timeout | None, _not_null("duration")] = None
+    dagrun_timeout: Annotated[_Timeout | None, _NotNull("duration")] = None
     is_paused_upon_creation: bool = IS_PAUSED_UPON_CREATION
-    params: dict[
-        Annotated[str, _identifier("param name", r"[\w-]{1,250}", '"_" and "-"')], ParamSettings
-    ] = {}
+    params: dict[_ParamName, ParamSettings] = {}
 
 
 class TaskDefaults(StrictFields):
@@ -409,10 +511,23 @@ class TaskDefaults(StrictFields):
     retries: Annotated[int, Field(ge=0)] | None = None
     retry_delay: _Duration | None = None
     retry_exponential_backoff: (
-        Annotated[float, BeforeValidator(_read_multiplier), Field(ge=0, allow_inf_nan=False)] | None
+        Annotated[
+            float,
+            BeforeValidator(_read_multiplier),
+            Field(ge=0, allow_inf_nan=False),
+            WithJsonSchema({"type": "number", "minimum": 0}),
+        ]
+        | None
     ) = None
     execution_timeout: _Timeout | None = None
-    trigger_rule: Annotated[str, AfterValidator(_check_trigger_rule)] | None = None
+    trigger_rule: (
+        Annotated[
+            str,
+            AfterValidator(_check_trigger_rule),
+            WithJsonSchema({"type": "string", "enum": list(TRIGGER_RULES)}),
+        ]
+        | None
+    ) = None
     pool: _Name | None = None
     pool_slots: _PositiveInteger | None = None
     queue: _Name | None = None
@@ -435,6 +550,16 @@ class ProjectDefaults(TaskDefaults):
             )
         return value
 
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        result = handler.resolve_ref_schema(handler(schema))
+        result["properties"] = {
+            name: _without_null(field) for name, field in result["properties"].items()
+        }
+        return result
+
 
 class TaskSettings(TaskDefaults):
     """The fields of one task. Operations and their parameters are checked later."""
@@ -448,14 +573,11 @@ class TaskSettings(TaskDefaults):
 class PipelineFile(StrictFields):
     """A whole version 1 pipeline file."""
 
-    version: int
+    version: _Version
     pipeline: PipelineSettings
     defaults: TaskDefaults = TaskDefaults()
     tasks: Annotated[
-        dict[
-            Annotated[str, _identifier("task ID", r"[\w-]{1,250}", '"_" and "-"')],
-            TaskSettings,
-        ],
+        dict[_TaskId, TaskSettings],
         Field(min_length=1),
     ]
 
@@ -469,14 +591,20 @@ def _check_name_pattern(value: str) -> str:
 class ProjectFile(StrictFields):
     """A whole version 1 project file. The import paths are checked when they are registered."""
 
-    version: int
+    version: _Version
     callables: dict[str, str] = {}
     # None allows every operator class, and an empty mapping allows none.
-    operators: Annotated[dict[str, str] | None, _not_null("dict")] = None
+    operators: Annotated[dict[str, str] | None, _NotNull("dict")] = None
     catalogs: list[str] = []
-    container_runtime: Annotated[dict[str, Any] | None, _not_null("dict")] = None
+    container_runtime: Annotated[dict[str, Any] | None, _NotNull("dict")] = None
     defaults: ProjectDefaults = ProjectDefaults()
-    sensitive_names: list[Annotated[str, AfterValidator(_check_name_pattern)]] = []
+    sensitive_names: list[
+        Annotated[
+            str,
+            AfterValidator(_check_name_pattern),
+            WithJsonSchema({"type": "string", "pattern": r"\S"}),
+        ]
+    ] = []
 
 
 @dataclass(frozen=True)

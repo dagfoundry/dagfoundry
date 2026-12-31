@@ -70,6 +70,37 @@ Each [diagnostic](diagnostics.md) has a code, a place in a file, the path of the
 
 Validation never imports Airflow. The last line says so, because only Airflow can tell whether a connection, a script or a provider works.
 
+### Complete and check files in an editor
+
+An editor that reads JSON Schema can complete field names, offer the parameters of the operation in `uses`, explain a field and underline a mistake while you type. In VS Code this needs the [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) by Red Hat. Write the schemas of your project first:
+
+```console
+$ dagfoundry schema pipelines/ --output .vscode/dagfoundry
+Wrote .vscode/dagfoundry/pipeline.schema.json
+Wrote .vscode/dagfoundry/project.schema.json
+```
+
+Then name them in `.vscode/settings.json`:
+
+```json
+{
+  "yaml.schemas": {
+    "./.vscode/dagfoundry/pipeline.schema.json": ["pipelines/**/*.yaml", "!**/dagfoundry.yaml"],
+    "./.vscode/dagfoundry/project.schema.json": "**/dagfoundry.yaml"
+  }
+}
+```
+
+The schema of a pipeline file has the operations of the [catalogs](schema.md#project-file) in your project file, the names of its callables and the operator classes that it lists. Run the command again after you change one of them, or upgrade DagFoundry.
+
+Without the command, a comment in the first line of a pipeline file selects the schema that comes with DagFoundry. It completes the built-in operations only, and does not mark a name that a project could define.
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/dagfoundry/dagfoundry/main/src/dagfoundry/schemas/pipeline.schema.json
+```
+
+**An editor finds fewer mistakes than `validate`.** It does not see an unknown task in `needs`, a cycle, a repeated DAG ID, a number out of range in a cron expression or a time zone that does not exist. It never marks something that `validate` accepts. Keep running `validate` in CI.
+
 ### Load the DAGs in Airflow
 
 Install DagFoundry where Airflow runs, and put this file in the DAG folder. It exposes the DAGs at module scope.
@@ -256,6 +287,7 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
 | `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
+| `dagfoundry schema pipelines/ --output .vscode/dagfoundry` | Write [JSON Schemas for an editor](#complete-and-check-files-in-an-editor) |
 | `dagfoundry plan --base-ref main pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
 | `dagfoundry plan --from dag-factory --base-ref main dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
 | `dagfoundry plan --base-ref main pipelines/ --fail-on removed-dag` | The same, and exit with 1 if a DAG was removed |
