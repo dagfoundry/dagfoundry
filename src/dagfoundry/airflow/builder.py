@@ -11,6 +11,7 @@ from airflow.sdk import DAG, CronTriggerTimetable, Param
 
 from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
+from dagfoundry.airflow.taskgroups import create_groups
 from dagfoundry.compiler.compiler import CompiledPipeline
 from dagfoundry.core.models import OutputRef, ParamSpec, PipelineSpec, ScheduleSpec, TaskSpec
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
@@ -63,6 +64,7 @@ def build_dag(
         params={param.name: _param(param) for param in pipeline.params},
     )
     operation_map = {(op.id, op.version): op for op in operations}
+    groups = create_groups((task.task_id for task in pipeline.tasks), dag)
     operators: dict[str, Any] = {}
     for task in _ordered_tasks(pipeline.tasks):
         operators[task.task_id] = create_operator(
@@ -74,6 +76,7 @@ def build_dag(
             operators=operators,
             container_runtime=container_runtime,
             classes=classes,
+            groups=groups,
         )
     for task in pipeline.tasks:
         operators[task.task_id].set_upstream([operators[name] for name in task.dependencies])

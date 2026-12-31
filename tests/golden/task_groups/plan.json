@@ -1,0 +1,114 @@
+{
+  "plan_version": 1,
+  "pipelines": [
+    {
+      "dag_id": "warehouse",
+      "schedule": "0 2 * * *",
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "alert",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "load.checks.count",
+            "load.checks.total"
+          ],
+          "retries": 1
+        },
+        {
+          "task_id": "audit",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "load.orders"
+          ],
+          "retries": 1
+        },
+        {
+          "task_id": "load.checks.count",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "load.items"
+          ],
+          "retries": 3
+        },
+        {
+          "task_id": "load.checks.total",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "load.items"
+          ],
+          "retries": 0
+        },
+        {
+          "task_id": "load.items",
+          "operation": "shell.run",
+          "operation_version": 1,
+          "parameters": {
+            "command": "./load.sh items"
+          },
+          "dependencies": [
+            "load.orders"
+          ],
+          "retries": 3,
+          "pool": "warehouse"
+        },
+        {
+          "task_id": "load.orders",
+          "operation": "shell.run",
+          "operation_version": 1,
+          "parameters": {
+            "command": "./load.sh orders"
+          },
+          "dependencies": [
+            "start"
+          ],
+          "retries": 3,
+          "pool": "warehouse"
+        },
+        {
+          "task_id": "publish.checks",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "load.checks.count",
+            "publish.report"
+          ],
+          "retries": 1
+        },
+        {
+          "task_id": "publish.report",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "audit",
+            "load.checks.count",
+            "load.checks.total"
+          ],
+          "retries": 1
+        },
+        {
+          "task_id": "start",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [],
+          "retries": 1
+        }
+      ]
+    }
+  ]
+}

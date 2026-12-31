@@ -1,0 +1,49 @@
+version: 1
+pipeline:
+  name: warehouse
+  schedule: "0 2 * * *"
+  start_date: "2026-01-01"
+defaults:
+  retries: 1
+tasks:
+  start:
+    uses: empty.run@1
+  load:
+    needs: [start]
+    defaults:
+      retries: 3
+      pool: warehouse
+    tasks:
+      orders:
+        uses: shell.run@1
+        with: {command: ./load.sh orders}
+      items:
+        uses: shell.run@1
+        with: {command: ./load.sh items}
+        needs: [orders]
+      checks:
+        needs: [items]
+        defaults:
+          pool: null
+        tasks:
+          count:
+            uses: empty.run@1
+          total:
+            uses: empty.run@1
+            retries: 0
+  # A dependency on one task in a group, and one on a group in a group.
+  audit:
+    uses: empty.run@1
+    needs: [load.orders]
+  alert:
+    uses: empty.run@1
+    needs: [load.checks]
+  publish:
+    needs: [load, audit]
+    tasks:
+      report:
+        uses: empty.run@1
+      # The name is also used in the group "load".
+      checks:
+        uses: empty.run@1
+        needs: [report, load.checks.count]

@@ -365,8 +365,8 @@ def plan(folder: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
 
 
 def test_the_command_reads_dag_factory_files(tmp_path: Path) -> None:
-    write(tmp_path, {"base/d.yml": "d: {task_groups: {g: {}}, catchup: no}"})
-    write(tmp_path, {"dags/d.yml": "d: {task_groups: {g: {}}, catchup: yes}"})
+    write(tmp_path, {"base/d.yml": "d: {tasks: {t: {decorator: x.y}}, catchup: no}"})
+    write(tmp_path, {"dags/d.yml": "d: {tasks: {t: {decorator: x.y}}, catchup: yes}"})
     arguments = ["--base", "base", "dags", "--from", "dag-factory", "--format", "json"]
     result = plan(tmp_path, *arguments)
     assert result.returncode == 0

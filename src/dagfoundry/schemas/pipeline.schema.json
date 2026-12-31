@@ -25,9 +25,24 @@
     },
     "tasks": {
       "additionalProperties": {
-        "$ref": "#/definitions/TaskSettings"
+        "else": {
+          "$ref": "#/definitions/TaskSettings"
+        },
+        "if": {
+          "required": [
+            "tasks"
+          ]
+        },
+        "properties": {
+          "tasks": {
+            "description": "The tasks of a group. A task has none."
+          }
+        },
+        "then": {
+          "$ref": "#/definitions/GroupSettings"
+        }
       },
-      "description": "The tasks, by task ID. Their order has no meaning.",
+      "description": "The tasks and the task groups, by name. Their order has no meaning.",
       "minProperties": 1,
       "propertyNames": {
         "pattern": "^[\\w-]{1,250}$"
@@ -42,6 +57,56 @@
   ],
   "type": "object",
   "definitions": {
+    "GroupSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {
+          "additionalProperties": {
+            "else": {
+              "$ref": "#/definitions/TaskSettings"
+            },
+            "if": {
+              "required": [
+                "tasks"
+              ]
+            },
+            "properties": {
+              "tasks": {
+                "description": "The tasks of a group. A task has none."
+              }
+            },
+            "then": {
+              "$ref": "#/definitions/GroupSettings"
+            }
+          },
+          "description": "The tasks and groups in this group, by name. Their IDs start with the name of the group, such as load.orders.",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[\\w-]{1,250}$"
+          },
+          "type": "object"
+        },
+        "needs": {
+          "description": "The tasks and groups that come before this group.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "defaults": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TaskDefaults"
+            }
+          ],
+          "description": "Settings for every task in the group that does not set them itself."
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "type": "object"
+    },
     "ParamSettings": {
       "additionalProperties": false,
       "properties": {
@@ -627,7 +692,7 @@
           "type": "object"
         },
         "needs": {
-          "description": "The IDs of the tasks that come before this one.",
+          "description": "The tasks and groups that come before this task.",
           "items": {
             "type": "string"
           },
@@ -823,6 +888,7 @@
                       "not": {
                         "enum": [
                           "dag",
+                          "task_group",
                           "task_id",
                           "retries",
                           "retry_delay",

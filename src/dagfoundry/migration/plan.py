@@ -103,6 +103,7 @@ def _diff_dag(
         before_tasks.keys(),
         find_dependencies(proposed.config),
         find_task_renames(before_tasks, after_tasks, _task_content),
+        {**_group_ids(base.config), **_group_ids(proposed.config)},
     )
 
 
@@ -248,6 +249,12 @@ def airflow_task_ids(config: Mapping[str, object]) -> dict[str, str]:
         task_id: full_id(task_id, task.get("task_group_name"), frozenset())
         for task_id, task in dag["tasks"].items()
     }
+
+
+def _group_ids(config: Mapping[str, object]) -> dict[str, str]:
+    """Return the group that each task is in, after the names of the groups around that."""
+    dag = _normalize(config)
+    return {name: ".".join(reversed(_groups_around(dag, name))) for name in dag["tasks"]}
 
 
 def find_dependencies(config: Mapping[str, object]) -> dict[str, set[str]]:

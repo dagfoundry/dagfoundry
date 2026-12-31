@@ -121,13 +121,13 @@ A param without a `default` is only possible with `schedule: null`, because nobo
 
 ## Tasks
 
-Each key under `tasks` is a task ID. It can contain ASCII letters, digits, underscores and hyphens, up to 250 characters. Dots are not allowed, because a later version needs them to separate a task group from its tasks.
+Each key under `tasks` is a task ID. It can contain ASCII letters, digits, underscores and hyphens, up to 250 characters. Dots are not allowed, because they separate a [task group](#task-groups) from its tasks. An entry that has `tasks` of its own is a group.
 
 | Field | Type | Required | Default | Example | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `uses` | string | Yes | | `shell.run@1` | The operation to run, written as `<operation>@<major version>` |
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
-| `needs` | list of task IDs | No | `[]` | `[extract]` | Tasks that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
+| `needs` | list of task and group names | No | `[]` | `[extract]` | Tasks and [groups](#task-groups) that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
 | `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
 | `retry_delay` | [duration](#durations) | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
@@ -164,7 +164,7 @@ A setting that is not in the task or in any [defaults](#defaults) that apply to 
 
 ### Defaults
 
-A `defaults` block holds [task settings](#task-settings), the fields from `retries` to `doc_md`. It can be in the [project file](#project-file), for every task of the project, and in a pipeline file, for every task of that pipeline.
+A `defaults` block holds [task settings](#task-settings), the fields from `retries` to `doc_md`. It can be in the [project file](#project-file), for every task of the project, in a pipeline file, for every task of that pipeline, and in a [task group](#task-groups), for every task in that group.
 
 ```yaml
 # dagfoundry.yaml
@@ -198,11 +198,57 @@ tasks:
 | `extract` | 3, from the pipeline | 5 minutes, from the project | `warehouse`, from the project |
 | `load` | 5, from the task | 5 minutes, from the project | Airflow's own default |
 
-- **Precedence:** a task wins over its pipeline, and a pipeline wins over the project. Each setting is decided on its own.
-- **Removal:** null removes an inherited value and leaves the choice to Airflow. A task and the `defaults` of a pipeline can use it. In the project file null is an error, because there is nothing to remove.
+- **Precedence:** a task wins over the groups around it, the closest group first. A group wins over the pipeline, and a pipeline wins over the project. Each setting is decided on its own.
+- **Removal:** null removes an inherited value and leaves the choice to Airflow. A task and the `defaults` of a group or a pipeline can use it. In the project file null is an error, because there is nothing to remove.
 - **Replacement:** a value replaces the inherited one as a whole, and nothing is merged. The same will hold for lists. No task setting is a list today, and `needs` cannot have a default.
 
 Only the closest project file counts, so the defaults of two project files are never combined. `plan` compares the resolved tasks. A change of a default is therefore a change of each task that inherits it, and of no other task.
+
+### Task groups
+
+A group holds tasks that belong together. Airflow shows it as one box that can be opened. An entry under `tasks` is a group if it has `tasks` itself, and a group can contain other groups.
+
+```yaml
+tasks:
+  start:
+    uses: empty.run@1
+
+  load:
+    needs: [start]
+    defaults:
+      retries: 3
+    tasks:
+      orders:
+        uses: shell.run@1
+        with: {command: ./load.sh orders}
+      items:
+        uses: shell.run@1
+        with: {command: ./load.sh items}
+        needs: [orders]
+      checks:
+        needs: [items]
+        tasks:
+          count: {uses: empty.run@1}
+          total: {uses: empty.run@1}
+
+  publish:
+    uses: empty.run@1
+    needs: [load]
+```
+
+| Field | Type | Required | Default | Example | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `tasks` | mapping of name to task or group | Yes | | | The content of the group. At least one entry |
+| `needs` | list of task and group names | No | `[]` | `[start]` | Tasks and groups that come before the group |
+| `defaults` | mapping of [task settings](#task-settings) | No | `{}` | `{retries: 3}` | Settings for every task in the group that does not set them itself. See [Defaults](#defaults) |
+
+**IDs.** The ID of a task starts with the names of its groups, as in Airflow. The tasks above are `start`, `load.orders`, `load.items`, `load.checks.count`, `load.checks.total` and `publish`. Reports, the plan and Airflow all use these IDs. The whole ID can have up to 250 characters, and the name of a group up to 200. Moving a task to another group gives it another ID, so Airflow no longer connects it to its earlier runs. `plan` reports that as a [renamed task](authoring.md#refuse-risky-changes).
+
+**Names in `needs`.** DagFoundry looks for a name among the neighbours first, then in the group around them, and so on to the top of the file. `items` can therefore write `orders`, and `publish` has to write `load.orders` to name the same task. If two tasks have the name, the closest one is meant, so a task cannot name one at the top of the file when a closer one has the same name. Rename one of them then. The same holds for `from` in a [reference to an output](#pass-an-output-to-another-task), which has to name a task.
+
+**Dependencies of a group.** A group that needs something makes its first tasks wait, which are those that need no other task in the group. A task that needs a group waits for its last tasks, which no other task in the group needs. Above, `load.orders` waits for `start`, and `publish` waits for `load.checks.count` and `load.checks.total`. The plan shows these dependencies between tasks.
+
+**Cycles.** A task cannot need a group that it is in. It also cannot come between two tasks of a group, because the group would then have to run both before and after it. Airflow 3.4 warns about such a DAG, and Airflow 3.5 will refuse it.
 
 ### Durations
 
@@ -276,4 +322,4 @@ These appear in the design documents and examples. Version 1 files reject them u
 | Feature | Milestone |
 | --- | --- |
 | Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
-| Task groups, sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
+| Sensors, assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |

@@ -12,6 +12,7 @@ from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.validation.schema import (
     TRIGGER_RULES,
     CheckedFile,
+    GroupSettings,
     ParamSettings,
     PipelineFile,
     PipelineSettings,
@@ -81,8 +82,10 @@ def test_the_customer_example_is_valid(tmp_path: Path) -> None:
     content = content_of(tmp_path, (ROOT / "examples/customer.yaml").read_text(encoding="utf-8"))
     assert content.pipeline.name == "customer_pipeline"
     assert content.pipeline.start_date == date(2026, 1, 1)
-    assert content.tasks["transform"].needs == ["extract"]
-    assert content.tasks["extract"].parameters == {
+    extract, transform = content.tasks["extract"], content.tasks["transform"]
+    assert isinstance(extract, TaskSettings)
+    assert transform.needs == ["extract"]
+    assert extract.parameters == {
         "connection": "postgres_default",
         "query": "sql/extract.sql",
     }
@@ -95,13 +98,21 @@ def test_optional_fields_have_the_documented_defaults(tmp_path: Path) -> None:
         "UTC", False, None, [],
     )  # fmt: skip
     task = content.tasks["t"]
+    assert isinstance(task, TaskSettings)
     assert (task.parameters, task.needs, task.retries) == ({}, [], None)
 
 
 def test_the_docs_list_every_field() -> None:
     page = (ROOT / "docs/schema.md").read_text(encoding="utf-8")
     documented = re.findall(r"^\| `(\w+)` \| .* \| (Yes|No) \|", page, flags=re.MULTILINE)
-    models = (PipelineFile, PipelineSettings, ParamSettings, TaskSettings, ProjectFile)
+    models = (
+        PipelineFile,
+        PipelineSettings,
+        ParamSettings,
+        TaskSettings,
+        GroupSettings,
+        ProjectFile,
+    )
     assert documented == [
         (field.alias or name, "Yes" if field.is_required() else "No")
         for model in models

@@ -1,7 +1,8 @@
 """Check DAG IDs across files, and tasks against the operation catalog."""
 
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 
 from dagfoundry.core.diagnostics import (
     Diagnostic,
@@ -10,6 +11,7 @@ from dagfoundry.core.diagnostics import (
     RelatedLocation,
     SourceLocation,
 )
+from dagfoundry.core.groups import find_name
 from dagfoundry.core.wording import closest, did_you_mean, one_of, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.etl import validate_arguments_against_schema
@@ -88,6 +90,7 @@ def check_operations(
     `callables` is None if the project file could not be read, so that no callable is reported as
     unregistered and no operator class as unlisted. Without `classes`, every class is allowed.
     """
+    known = file.tasks.keys() | file.groups.keys()
     resolved_tasks: dict[str, Operation] = {}
     for task_id, task in file.tasks.items():
         if task.uses is None:
@@ -101,7 +104,7 @@ def check_operations(
             continue
         operation = find_operation(task.uses, catalog)
         if isinstance(operation, ReferenceProblem):
-            path: LogicalPath = ("tasks", task_id, "uses")
+            path: LogicalPath = (*task.path, "uses")
             message, suggestion = _describe_reference(operation)
             collector.add(
                 Diagnostic(
@@ -115,7 +118,7 @@ def check_operations(
             continue
 
         if task.parameters is not None:
-            path = ("tasks", task_id, "with")
+            path = (*task.path, "with")
             _check_parameters(
                 operation,
                 task.parameters,
@@ -126,14 +129,14 @@ def check_operations(
                 classes=classes,
                 redaction=redaction,
                 resolved_tasks=resolved_tasks,
-                all_task_ids=frozenset(file.tasks),
+                find_task=partial(find_name, owner=task_id, known=known),
             )
         if task.bindings:
             _check_bindings(
                 operation,
                 task.bindings,
                 file.source,
-                ("tasks", task_id, "bindings"),
+                (*task.path, "bindings"),
                 collector,
             )
 
@@ -176,7 +179,7 @@ def _check_parameters(
     classes: OperatorClasses | None = None,
     redaction: Redaction | None = None,
     resolved_tasks: Mapping[str, Operation] = {},
-    all_task_ids: frozenset[str] = frozenset(),
+    find_task: Callable[[str], str | None] = lambda name: None,
 ) -> None:
     """Report every problem in the values at `parent`, the path of a task's `with`."""
 
@@ -197,7 +200,7 @@ def _check_parameters(
     port_names = {port.name for port in operation.input_ports}
     if port_names:
         for port in operation.input_ports:
-            _check_input_port(port, values, resolved_tasks, all_task_ids, report)
+            _check_input_port(port, values, resolved_tasks, find_task, report)
         argument_values = {key: value for key, value in values.items() if key not in port_names}
     else:
         argument_values = dict(values)
@@ -248,7 +251,7 @@ def _check_input_port(
     port: PortSpec,
     values: Mapping[str, object],
     resolved_tasks: Mapping[str, Operation],
-    all_task_ids: frozenset[str],
+    find_task: Callable[[str], str | None],
     report: object,
 ) -> None:
     """Validate one declared input port in a task's `with` mapping."""
@@ -271,10 +274,10 @@ def _check_input_port(
             return
         for index, item in enumerate(value):
             _check_single_port_ref(
-                port, item, (port.name, index), resolved_tasks, all_task_ids, report
+                port, item, (port.name, index), resolved_tasks, find_task, report
             )
     else:
-        _check_single_port_ref(port, value, (port.name,), resolved_tasks, all_task_ids, report)
+        _check_single_port_ref(port, value, (port.name,), resolved_tasks, find_task, report)
 
 
 def _check_single_port_ref(
@@ -282,7 +285,7 @@ def _check_single_port_ref(
     value: object,
     path: LogicalPath,
     resolved_tasks: Mapping[str, Operation],
-    all_task_ids: frozenset[str],
+    find_task: Callable[[str], str | None],
     report: object,
 ) -> None:
     assert callable(report)
@@ -301,10 +304,8 @@ def _check_single_port_ref(
         return
     producer = value["from"]
     output_name = value["output"]
-    if producer not in all_task_ids:
-        # Unknown producer task is reported as DF101 by check_dependencies.
-        return
-    producer_op = resolved_tasks.get(producer)
+    # check_dependencies reports an unknown task, and a group, as DF101.
+    producer_op = resolved_tasks.get(find_task(producer) or "")
     if producer_op is None:
         return
     out_port = producer_op.output_port(output_name)
@@ -418,6 +419,8 @@ def _describe_parameter(
             suggestion = f'Use task-level "{argument}".'
         elif argument == "task_id":
             suggestion = 'Remove it. The key under "tasks" is the task ID.'
+        elif argument == "task_group":
+            suggestion = 'Put the task in a group under "tasks".'
         else:
             suggestion = "Remove it."
         return "DF304", f'DagFoundry sets the argument "{argument}" itself.', suggestion

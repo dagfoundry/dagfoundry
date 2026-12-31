@@ -25,7 +25,7 @@ The reader never changes a file and never imports anything that a file names. It
 | Problem | Code |
 | --- | --- |
 | A dependency on a task or task group that does not exist | DF101 |
-| Tasks that depend on each other in a loop | DF203 |
+| Tasks that depend on each other in a loop, also through a task group | DF203 |
 | A repeated key, or two tasks in a list with the same `task_id` | DF004 |
 | Two DAGs with the same ID, also in different files | DF102 |
 | A task without an `operator`, or an operator that is not an import path | DF007, DF008 |
@@ -123,7 +123,6 @@ The reader lists each of these with file and line as a DF401 warning, and checks
 
 | Construct | What is missing |
 | --- | --- |
-| `task_groups` | References to groups are checked, but cycles through a group are not found |
 | `decorator` | References such as `+task` in the arguments |
 | `expand` and `partial` | The mapped values |
 | `schedule` as a mapping | The assets and timetables in it |

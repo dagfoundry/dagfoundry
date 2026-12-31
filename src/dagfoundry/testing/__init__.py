@@ -35,7 +35,7 @@ class PipelineTest:
         self._task(task_id)
 
     def assert_dependency(self, upstream: str, downstream: str) -> None:
-        """Check that `downstream` lists `upstream` in its `needs`."""
+        """Check that `downstream` needs `upstream` itself, also through a group."""
         self._task(upstream)
         needs = self._task(downstream).dependencies
         if upstream not in needs:

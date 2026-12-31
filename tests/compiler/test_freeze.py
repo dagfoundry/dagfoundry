@@ -44,7 +44,7 @@ def build(file: Path) -> tuple[PipelineSpec, SourceMap]:
     assert collector.diagnostics == ()
     assert checked is not None and checked.content is not None
     model = build_model(checked.content)
-    return model, build_source_map(model.dag_id, source, {})
+    return model, build_source_map(checked.content, source, {})
 
 
 def test_the_model_of_the_customer_example() -> None:

@@ -1,10 +1,12 @@
 """Turn a checked file into the immutable model and its source map."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from dataclasses import replace
 from typing import Any
 
 from dagfoundry.compiler.inheritance import Origins
-from dagfoundry.core.diagnostics import SourceLocation
+from dagfoundry.core.diagnostics import LogicalPath, SourceLocation
+from dagfoundry.core.groups import find_name, resolve_groups, split_path
 from dagfoundry.core.models import (
     TASK_SETTINGS,
     FieldKey,
@@ -18,7 +20,13 @@ from dagfoundry.core.models import (
 )
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.operations import Operation, find_operation
-from dagfoundry.validation.schema import PipelineFile, ScheduleSettings, TaskSettings
+from dagfoundry.validation.schema import (
+    GroupSettings,
+    PipelineFile,
+    ScheduleSettings,
+    TaskSettings,
+    walk_tasks,
+)
 
 
 def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> PipelineSpec:
@@ -42,10 +50,7 @@ def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> P
         catchup=settings.catchup,
         owner=settings.owner,
         tags=tuple(sorted(set(settings.tags))),
-        tasks=tuple(
-            _build_task(task_id, content.tasks[task_id], catalog)
-            for task_id in sorted(content.tasks)
-        ),
+        tasks=tuple(_build_tasks(dict(walk_tasks(content)), catalog)[0]),
         description=settings.description,
         doc_md=settings.doc_md,
         end_date=settings.end_date,
@@ -60,11 +65,43 @@ def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> P
     )
 
 
-def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]) -> TaskSpec:
+def _build_tasks(
+    entries: Mapping[str, TaskSettings | GroupSettings], catalog: Collection[Operation]
+) -> tuple[list[TaskSpec], dict[str, dict[str, str]]]:
+    """Build the tasks of every group, and find the tasks that each of them needs.
+
+    For each of those the result says which task or group has the entry in `needs`.
+    """
+    tasks: dict[str, TaskSpec] = {}
+    needs: dict[str, dict[str, str]] = {}
+    for owner, entry in entries.items():
+        names = (find_name(name, owner, entries.keys()) or name for name in entry.needs)
+        needs[owner] = dict.fromkeys(names, owner)
+        if isinstance(entry, TaskSettings):
+            tasks[owner] = _build_task(owner, entry, catalog, entries.keys())
+            needs[owner].update(dict.fromkeys(tasks[owner].dependencies, owner))
+    edges = resolve_groups(needs, entries.keys() - tasks.keys())
+    models = [
+        replace(tasks[task_id], dependencies=tuple(sorted(edges[task_id])))
+        for task_id in sorted(tasks)
+    ]
+    return models, edges
+
+
+def _build_task(
+    task_id: str, task: TaskSettings, catalog: Collection[Operation], known: Collection[str]
+) -> TaskSpec:
+    """Build a task whose dependencies are only the tasks that it takes an output from."""
     operation_id, _, version = task.uses.partition("@")
     resolved_op = find_operation(task.uses, catalog) if catalog else None
     parameters: dict[str, object] = dict(task.parameters)
     implied_deps: set[str] = set()
+
+    def reference(raw: dict[str, object]) -> OutputRef:
+        written = str(raw["from"])
+        ref = OutputRef(find_name(written, task_id, known) or written, str(raw["output"]))
+        implied_deps.add(ref.producer)
+        return ref
 
     if isinstance(resolved_op, Operation) and resolved_op.input_ports:
         for port in resolved_op.input_ports:
@@ -72,17 +109,13 @@ def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]
                 continue
             raw = parameters[port.name]
             if port.is_list and isinstance(raw, list):
-                refs: list[OutputRef] = []
-                for item in raw:
-                    if isinstance(item, dict) and item.keys() == {"from", "output"}:
-                        ref = OutputRef(str(item["from"]), str(item["output"]))
-                        refs.append(ref)
-                        implied_deps.add(ref.producer)
-                parameters[port.name] = refs
+                parameters[port.name] = [
+                    reference(item)
+                    for item in raw
+                    if isinstance(item, dict) and item.keys() == {"from", "output"}
+                ]
             elif isinstance(raw, dict) and raw.keys() == {"from", "output"}:
-                ref = OutputRef(str(raw["from"]), str(raw["output"]))
-                parameters[port.name] = ref
-                implied_deps.add(ref.producer)
+                parameters[port.name] = reference(raw)
 
     settings: dict[str, Any] = {name: getattr(task, name) for name in TASK_SETTINGS}
     return TaskSpec(
@@ -90,27 +123,48 @@ def _build_task(task_id: str, task: TaskSettings, catalog: Collection[Operation]
         operation=operation_id,
         operation_version=int(version),
         parameters=freeze_mapping(parameters),
-        dependencies=tuple(sorted(set(task.needs) | implied_deps)),
+        dependencies=tuple(sorted(implied_deps)),
         bindings=freeze_mapping(task.bindings),
         **settings,
     )
 
 
-def build_source_map(dag_id: str, source: ParsedFile, inherited: Origins) -> SourceMap:
+def build_source_map(
+    content: PipelineFile,
+    source: ParsedFile,
+    inherited: Origins,
+    catalog: Collection[Operation] = (),
+) -> SourceMap:
     """Return where each field is written, by pipeline, task and path.
 
-    An inherited setting is a field of the task, with a location in a `defaults` block.
+    An inherited setting is a field of the task, with a location in a `defaults` block. A task that
+    a group makes wait has the task that it waits for behind `needs` in the path, with the location
+    of the `needs` of that group.
     """
+    dag_id = content.pipeline.name
+    entries = dict(walk_tasks(content))
+    paths: dict[str, LogicalPath] = {}
     result: dict[FieldKey, SourceLocation] = {}
     for path in source.value_locations:
         match path:
             case ("pipeline", *rest) if rest:
                 key = FieldKey(dag_id, None, tuple(rest))
-            case ("tasks", str(task_id), *rest):
-                key = FieldKey(dag_id, task_id, tuple(rest))
+            case ("tasks", _, *_):
+                name, inner = split_path(path)
+                if inner == ():
+                    paths[name] = path
+                if isinstance(entries[name], GroupSettings):
+                    continue
+                key = FieldKey(dag_id, name, inner)
             case _:
                 continue
         result[key] = source.locate(path)
     for (task_id, name), location in inherited.items():
         result[FieldKey(dag_id, task_id, (name,))] = location
+    for task_id, needs in _build_tasks(entries, catalog)[1].items():
+        for needed, owner in needs.items():
+            if owner != task_id:
+                location = source.locate((*paths[owner], "needs"))
+                result[FieldKey(dag_id, task_id, ("needs", needed))] = location
+                result.setdefault(FieldKey(dag_id, task_id, ("needs",)), location)
     return result

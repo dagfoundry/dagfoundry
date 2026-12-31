@@ -2,20 +2,22 @@
 
 import re
 import zoneinfo
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cache
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, TypeAlias, TypeVar
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    Tag,
     ValidationError,
     ValidationInfo,
     WithJsonSchema,
@@ -26,6 +28,7 @@ from pydantic_core import CoreSchema, ErrorDetails, PydanticCustomError, core_sc
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
 from dagfoundry.core.duration import DURATION_PATTERN, parse_duration
+from dagfoundry.core.groups import join_id
 from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX_ACTIVE_TASKS
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
@@ -61,6 +64,9 @@ TRIGGER_RULES = (
 # Airflow stores these numbers in 32 bits and these names in 256 characters.
 _MAX_INTEGER = 2**31 - 1
 _MAX_NAME = 256
+# What it accepts for the ID of a task with the names of its groups, and for the name of a group.
+_MAX_ID = 250
+_MAX_GROUP_NAME = 200
 # Airflow adds a delay to the current time, which fails past the year 9999.
 _MAX_DURATION = timedelta(days=36500)
 
@@ -570,6 +576,47 @@ class TaskSettings(TaskDefaults):
     bindings: dict[str, str] = {}
 
 
+# Pydantic puts these behind a task ID in the path of a problem.
+_TASK, _GROUP = "$task", "$group"
+
+
+def _task_or_group(value: object) -> str:
+    """An entry under `tasks` is a group if it has tasks of its own."""
+    is_group = isinstance(value, GroupSettings) or (isinstance(value, dict) and "tasks" in value)
+    return _GROUP if is_group else _TASK
+
+
+class _ByTasksField:
+    """Tells an editor how to choose between a task and a group."""
+
+    def __get_pydantic_json_schema__(
+        self, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        task, group = handler(schema)["oneOf"]
+        return {
+            # Without this, an editor would not suggest the field that makes a group.
+            "properties": {"tasks": {"description": "The tasks of a group. A task has none."}},
+            "if": {"required": ["tasks"]},
+            "then": group,
+            "else": task,
+        }
+
+
+TaskOrGroup: TypeAlias = Annotated[
+    Annotated[TaskSettings, Tag(_TASK)] | Annotated["GroupSettings", Tag(_GROUP)],
+    Discriminator(_task_or_group),
+    _ByTasksField(),
+]
+
+
+class GroupSettings(StrictFields):
+    """The fields of a task group. What it needs, its first tasks need."""
+
+    tasks: Annotated[dict[_TaskId, TaskOrGroup], Field(min_length=1)]
+    needs: list[str] = []
+    defaults: TaskDefaults = TaskDefaults()
+
+
 class PipelineFile(StrictFields):
     """A whole version 1 pipeline file."""
 
@@ -577,7 +624,7 @@ class PipelineFile(StrictFields):
     pipeline: PipelineSettings
     defaults: TaskDefaults = TaskDefaults()
     tasks: Annotated[
-        dict[_TaskId, TaskSettings],
+        dict[_TaskId, TaskOrGroup],
         Field(min_length=1),
     ]
 
@@ -615,6 +662,15 @@ class UsableTask:
     parameters: dict[str, object] | None
     needs: list[str] | None
     bindings: dict[str, str] | None = None
+    path: LogicalPath = field(default=(), compare=False)
+
+
+@dataclass(frozen=True)
+class UsableGroup:
+    """What later checks can rely on in a task group."""
+
+    needs: list[str] | None
+    path: LogicalPath = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -622,13 +678,15 @@ class CheckedFile:
     """One file after the check of its shape.
 
     `content` is None if there was any problem. The other fields hold the parts that have none, so
-    that one mistake does not hide what is wrong elsewhere in the file. `tasks` has every task ID.
+    that one mistake does not hide what is wrong elsewhere in the file. `tasks` has every task ID,
+    which starts with the names of the groups around the task, and `groups` has every group.
     """
 
     source: ParsedFile
     content: PipelineFile | None
     dag_id: str | None
     tasks: Mapping[str, UsableTask]
+    groups: Mapping[str, UsableGroup] = field(default_factory=dict)
 
 
 def check_pipeline_file(
@@ -656,21 +714,69 @@ def check_pipeline_file(
 
     if _check_required_params(source, usable, collector):
         content = None
-    tasks = source.data.get("tasks")
-    return CheckedFile(
-        source,
-        content,
-        dag_id=usable(("pipeline", "name")),
-        tasks={
-            task_id: UsableTask(
-                uses=usable(("tasks", task_id, "uses")),
-                parameters=usable(("tasks", task_id, "with"), {}),
-                needs=usable(("tasks", task_id, "needs"), []),
-                bindings=usable(("tasks", task_id, "bindings")),
+    tasks: dict[str, UsableTask] = {}
+    groups: dict[str, UsableGroup] = {}
+    for name, path, is_group in _entries(source.data):
+        if _check_length(name, path, is_group, source, collector):
+            content = None
+        if is_group:
+            groups[name] = UsableGroup(usable((*path, "needs"), []), path)
+        else:
+            tasks[name] = UsableTask(
+                uses=usable((*path, "uses")),
+                parameters=usable((*path, "with"), {}),
+                needs=usable((*path, "needs"), []),
+                bindings=usable((*path, "bindings")),
+                path=path,
             )
-            for task_id in (tasks if isinstance(tasks, dict) else {})
-        },
+    return CheckedFile(source, content, usable(("pipeline", "name")), tasks, groups)
+
+
+def walk_tasks(
+    content: "PipelineFile | GroupSettings", group: str = ""
+) -> Iterator[tuple[str, TaskSettings | GroupSettings]]:
+    """Yield the ID and the content of each task and group in a file, a group before its tasks."""
+    for name, entry in content.tasks.items():
+        full_id = join_id(group, name)
+        yield full_id, entry
+        if isinstance(entry, GroupSettings):
+            yield from walk_tasks(entry, full_id)
+
+
+def _entries(
+    data: Mapping[str, Any], group: str = "", around: LogicalPath = ()
+) -> Iterator[tuple[str, LogicalPath, bool]]:
+    """Yield the ID and the path of each task and group, and whether it is a group."""
+    tasks = data.get("tasks")
+    for name, entry in tasks.items() if isinstance(tasks, dict) else ():
+        full_id, path = join_id(group, name), (*around, "tasks", name)
+        is_group = _task_or_group(entry) == _GROUP
+        yield full_id, path, is_group
+        if is_group:
+            yield from _entries(entry, full_id, path)
+
+
+def _check_length(
+    name: str, path: LogicalPath, is_group: bool, source: ParsedFile, collector: DiagnosticCollector
+) -> bool:
+    """Report an ID that is too long for Airflow. The names around a task count too."""
+    own_name = str(path[-1])
+    if is_group and _MAX_GROUP_NAME < len(own_name) <= _MAX_ID:
+        message = f"The name of the group is longer than {_MAX_GROUP_NAME} characters."
+    elif len(name) > _MAX_ID >= len(own_name):
+        message = f'The ID "{name}" is longer than {_MAX_ID} characters.'
+    else:
+        return False
+    collector.add(
+        Diagnostic(
+            code="DF008",
+            location=source.locate(path),
+            path=path,
+            message=message,
+            suggestion="Shorten it, or a group around it." if "." in name else "Shorten it.",
+        )
     )
+    return True
 
 
 def _check_required_params(
@@ -736,9 +842,19 @@ def _pipeline_model_at(path: LogicalPath) -> type[BaseModel]:
         return PipelineFile
     if path[:2] == ("pipeline", "params"):
         return ParamSettings
-    if path == ("defaults",):
+    if path[-1] == "defaults":
         return TaskDefaults
-    return PipelineSettings if path == ("pipeline",) else TaskSettings
+    if path == ("pipeline",):
+        return PipelineSettings
+    return GroupSettings if path[-1] == _GROUP else TaskSettings
+
+
+def _without_tags(path: LogicalPath) -> LogicalPath:
+    """Remove what Pydantic adds to say whether an entry under `tasks` is a task or a group."""
+    result: LogicalPath = ()
+    while len(path) > 2 and path[0] == "tasks" and path[2] in (_TASK, _GROUP):
+        result, path = (*result, *path[:2]), path[3:]
+    return (*result, *path)
 
 
 def _project_model_at(path: LogicalPath) -> type[BaseModel]:
@@ -758,6 +874,7 @@ def _check_shape(
     """Check a file against a model. Return the content if it is valid, and where it is not.
 
     `model_at` gives the model of the mapping at a path, to suggest a name for an unknown field.
+    Its path still has what Pydantic adds.
     """
     try:
         return model.model_validate(source.data), []
@@ -769,12 +886,17 @@ def _check_shape(
     for item in errors:
         if item["type"] == "extra_forbidden":
             *parent, name = item["loc"]
-            option = closest(str(name), field_names(model_at(tuple(parent))))
-            misspelled[item["loc"]] = option
+            model_there = model_at(tuple(parent))
+            options = field_names(model_there)
+            if model_there is TaskSettings:
+                options.append("tasks")  # It would make this a group.
+            misspelled[_without_tags(item["loc"])] = closest(str(name), options)
     explained = {(*path[:-1], option) for path, option in misspelled.items() if option}
+    # A group with a misspelled "tasks" looks like a task that uses nothing.
+    explained |= {(*path[:-1], "uses") for path in explained if path[-1] == "tasks" and path[1:]}
 
     for item in errors:
-        path = item["loc"]
+        path = _without_tags(item["loc"])
         if item["type"] == "extra_forbidden":
             message = f'Unknown field "{path[-1]}".'
             suggestion = did_you_mean(misspelled[path])
@@ -801,7 +923,7 @@ def _check_shape(
                 code=code, location=location, path=path, message=message, suggestion=suggestion
             )
         )
-    return None, [item["loc"] for item in errors]
+    return None, [_without_tags(item["loc"]) for item in errors]
 
 
 def field_names(model: type[BaseModel]) -> list[str]:
@@ -830,7 +952,8 @@ def _describe(error: ErrorDetails) -> tuple[str, str | None]:
     if error["type"] == "finite_number":
         return f"Expected a finite number, found {value}.", None
     if error["type"] == "too_short":
-        return "A pipeline needs at least one task.", None
+        owner = "pipeline" if error["loc"] == ("tasks",) else "group"
+        return f"A {owner} needs at least one task.", None
     expected = _EXPECTED_TYPES[error["type"]]
     message = f"Expected {with_article(expected)}, found {with_article(type_name(value))}."
     return message, _type_suggestion(expected, value)

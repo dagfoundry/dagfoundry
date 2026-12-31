@@ -9,6 +9,7 @@ import os
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -457,9 +458,6 @@ class _Reader:
 
         tasks = _entries(dag, "tasks")
         groups = _entries(dag, "task_groups")
-        if groups:
-            message = "Task groups are not supported yet. Cycles through a group are not found."
-            self._unsupported(dag.fields["task_groups"], message)
         for task_id, task in tasks.items():
             valid &= self._check_task(task_id, task, groups)
         return self._check_references(tasks, groups) and valid
@@ -511,11 +509,15 @@ class _Reader:
         """Check that dependencies exist, and that no tasks need each other in a loop."""
         valid = True
         known = {**tasks, **groups}
-        entries: dict[str, dict[str, SourceLocation]] = {}
-        paths: dict[str, LogicalPath] = {}
+        members = _members(tasks, groups)
+        # Where the file makes a task need another one, and the path of that field.
+        entries: dict[str, dict[str, tuple[SourceLocation, LogicalPath]]] = {
+            name: {} for name in tasks
+        }
         for name, node in (*tasks.items(), *groups.items()):
             assert node.fields is not None
-            parent = node.fields.get("parent_group_name") if node is groups.get(name) else None
+            is_group = node is groups.get(name)
+            parent = node.fields.get("parent_group_name") if is_group else None
             if parent is not None and parent.value:
                 others = sorted(groups.keys() - {name})
                 valid &= self._check_name(parent, parent.value, groups, "task group", others)
@@ -536,13 +538,22 @@ class _Reader:
                 others = sorted(known.keys() - {name})
                 if not self._check_name(item, needed, known, "task", others):
                     valid = False
-                elif name in tasks and needed in tasks:
-                    entries.setdefault(name, {}).setdefault(needed, item.location)
-                    paths[name] = dependencies.path
-        graph = {name: entries.get(name, {}) for name in tasks}
-        for cycle in find_cycles(graph):
-            diagnostic = describe_cycle(cycle, graph, paths[cycle[-1]])
-            self._add(diagnostic)
+                else:
+                    # Airflow draws these edges between the first and the last tasks of a group.
+                    # That gives a loop in the same cases. A name that is a task and a group means
+                    # the group to dag-factory.
+                    for task_id in members[name] if is_group else (name,):
+                        for producer in members.get(needed, (needed,)):
+                            if producer in entries:
+                                place = (item.location, dependencies.path)
+                                entries[task_id].setdefault(producer, place)
+        for cycle in find_cycles(entries):
+            places = [
+                RelatedLocation(entries[task][needed][0], f"{task} needs {needed}")
+                for needed, task in pairwise((cycle[-1], *cycle))
+            ]
+            path = entries[cycle[-1]][cycle[-2] if len(cycle) > 1 else cycle[0]][1]
+            self._add(describe_cycle(cycle, places, path))
             valid = False
         return valid
 
@@ -713,3 +724,19 @@ def _parts(value: object) -> Iterator[LogicalPath]:
             yield (name,)
             for path in _parts(item):
                 yield (name, *path)
+
+
+def _members(tasks: Mapping[str, _Node], groups: Mapping[str, _Node]) -> dict[str, list[str]]:
+    """Return the tasks in each group, also those in the groups inside it."""
+
+    def text_of(node: _Node, name: str) -> str | None:
+        found = (node.fields or {}).get(name)
+        return found.value if found is not None and isinstance(found.value, str) else None
+
+    members: dict[str, list[str]] = {name: [] for name in groups}
+    for task_id, task in tasks.items():
+        group = text_of(task, "task_group_name")
+        while group in members and task_id not in members[group]:
+            members[group].append(task_id)
+            group = text_of(groups[group], "parent_group_name")
+    return members

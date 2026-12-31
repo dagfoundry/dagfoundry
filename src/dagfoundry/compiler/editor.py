@@ -18,6 +18,7 @@ from dagfoundry.compiler.project import Project
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.operations import Operation, Parameter, ParameterType, PortSpec
 from dagfoundry.validation.schema import (
+    GroupSettings,
     ParamSettings,
     PipelineFile,
     PipelineSettings,
@@ -39,7 +40,13 @@ FIELD_DESCRIPTIONS: Mapping[type[BaseModel], Mapping[str, str]] = {
         "version": "Selects the schema. Only 1 exists.",
         "pipeline": "The settings of the DAG.",
         "defaults": "Settings for every task in the file that does not set them itself.",
-        "tasks": "The tasks, by task ID. Their order has no meaning.",
+        "tasks": "The tasks and the task groups, by name. Their order has no meaning.",
+    },
+    GroupSettings: {
+        "tasks": "The tasks and groups in this group, by name. Their IDs start with the name of "
+        "the group, such as load.orders.",
+        "needs": "The tasks and groups that come before this group.",
+        "defaults": "Settings for every task in the group that does not set them itself.",
     },
     PipelineSettings: {
         "name": "The DAG ID.",
@@ -86,7 +93,7 @@ FIELD_DESCRIPTIONS: Mapping[type[BaseModel], Mapping[str, str]] = {
     TaskSettings: {
         "uses": "The operation and its major version, such as shell.run@1.",
         "parameters": "The parameters of the operation.",
-        "needs": "The IDs of the tasks that come before this one.",
+        "needs": "The tasks and groups that come before this task.",
         "bindings": "The names of the deployed resources that a container operation uses.",
     },
     ProjectFile: {

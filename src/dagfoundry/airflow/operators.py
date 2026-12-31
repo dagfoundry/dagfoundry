@@ -13,7 +13,7 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import PythonOperator
-from airflow.sdk import DAG, BaseOperator
+from airflow.sdk import DAG, BaseOperator, TaskGroup
 
 from dagfoundry.airflow.docker import create_container_operator
 from dagfoundry.core.models import TaskSpec, thaw_value
@@ -99,9 +99,14 @@ def create_operator(
     operators: Mapping[str, Any] = {},
     container_runtime: Any = None,
     classes: OperatorClasses | None = None,
+    groups: Mapping[str, TaskGroup] = {},
 ) -> BaseOperator:
-    """Create the operator of a task and add it to the DAG."""
-    common: dict[str, Any] = {"task_id": task.task_id, "dag": dag, **task.settings}
+    """Create the operator of a task and add it to the DAG, and to its group."""
+    group, _, name = task.task_id.rpartition(".")
+    common: dict[str, Any] = {"task_id": name, "dag": dag, **task.settings}
+    if group:
+        # Airflow puts the ID of the group in front of the name of the task.
+        common["task_group"] = groups[group]
     label = f'Task "{task.task_id}" of pipeline "{dag.dag_id}"'
     key = (task.operation, task.operation_version)
     if key in ADAPTERS:

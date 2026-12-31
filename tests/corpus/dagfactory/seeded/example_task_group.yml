@@ -9,7 +9,7 @@ task_group:
   task_groups:
     - group_name: "task_group_1"
       tooltip: "this is a task group"
-      dependencies: [task_1]
+      dependencies: [task_1] # seeded
     - group_name: "task_group_2"
       tooltip: "this is a task group"
       parent_group_name: task_group_1
@@ -17,6 +17,7 @@ task_group:
     - task_id: "task_1"
       operator: airflow.providers.standard.operators.bash.BashOperator
       bash_command: "echo 1"
+      dependencies: [task_group_2] # seeded
     - task_id: "task_2"
       operator: airflow.providers.standard.operators.bash.BashOperator
       bash_command: "echo 2"
@@ -25,4 +26,4 @@ task_group:
       operator: airflow.providers.standard.operators.bash.BashOperator
       bash_command: "echo 4"
       task_group_name: task_group_2
-# expect: DF401 9:3 task_group.task_groups
+# expect: DF203 12:22 task_group.task_groups[0].dependencies
