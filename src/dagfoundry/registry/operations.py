@@ -5,9 +5,11 @@ import math
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 from typing import Any, Literal
 
+from dagfoundry.core.duration import MAX_DURATION, parse_duration
 from dagfoundry.core.wording import type_name
 
 # The ID is loose on purpose, so that "Shell.run@1" is an unknown operation and not a malformed one.
@@ -21,6 +23,10 @@ class ParameterType(Enum):
     CALLABLE_NAME = "callable name"
     OPERATOR_CLASS = "import path"
     JSON_MAPPING = "mapping"
+    BOOLEAN = "boolean"
+    DURATION = "duration"
+    # Tasks or groups of the same file, by the names that `needs` has for them.
+    TASK_NAMES = "list of task names"
 
 
 @dataclass(frozen=True)
@@ -226,6 +232,7 @@ class ParameterProblemKind(Enum):
     INVALID_CLASS_PATH = "invalid class path"
     UNLISTED_CLASS = "unlisted class"
     RESERVED_ARGUMENT = "reserved argument"
+    INVALID_DURATION = "invalid duration"
 
 
 @dataclass(frozen=True)
@@ -291,8 +298,23 @@ def _value_problems(
             yield from json_problems(value, path)
         else:
             yield _wrong_type(path, parameter.type.value, type_name(value))
+    elif parameter.type is ParameterType.BOOLEAN:
+        if not isinstance(value, bool):
+            yield _wrong_type(path, parameter.type.value, type_name(value))
+    elif parameter.type is ParameterType.TASK_NAMES:
+        if not isinstance(value, list):
+            yield _wrong_type(path, parameter.type.value, type_name(value))
+        elif not value:
+            yield _wrong_type(path, parameter.type.value, "empty list")
+        else:
+            for index, name in enumerate(value):
+                if not isinstance(name, str):
+                    yield _wrong_type((*path, index), "string", type_name(name))
     elif not isinstance(value, str):
         yield _wrong_type(path, parameter.type.value, type_name(value))
+    elif parameter.type is ParameterType.DURATION:
+        if not _is_usable_duration(value):
+            yield ParameterProblem(ParameterProblemKind.INVALID_DURATION, path, found=value)
     elif parameter.type is ParameterType.CALLABLE_NAME and value not in callables.names():
         yield ParameterProblem(
             ParameterProblemKind.UNREGISTERED_CALLABLE,
@@ -311,6 +333,14 @@ def _value_problems(
             found=value,
             known_names=classes.known_names(),
         )
+
+
+def _is_usable_duration(text: str) -> bool:
+    try:
+        duration = parse_duration(text)
+    except OverflowError:
+        return False
+    return duration is not None and timedelta() < duration <= MAX_DURATION
 
 
 def json_problems(

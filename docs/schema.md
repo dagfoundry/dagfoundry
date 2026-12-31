@@ -267,7 +267,7 @@ The longest is 36500 days. A number without a unit is an error. `60m`, `1h` and 
 
 A task can take the output of an earlier task. This also makes the task wait for that one, so it needs no `needs` entry.
 
-Under `arguments` of `python.call@1` and `airflow.operator@1`, any value can be an output. It can also be inside a list or a mapping.
+Under `arguments` of `python.call@1`, `python.branch@1`, `python.short_circuit@1` and `airflow.operator@1`, and under `conf` of `dag.trigger@1`, any value can be an output. It can also be inside a list or a mapping.
 
 ```yaml
 tasks:
@@ -286,7 +286,7 @@ tasks:
 
 - `{from: extract}` is everything that the task returns.
 - `{from: extract, output: rows}` is one named output. A Python callable must then return a mapping, and `rows` is a key of it. For another operator it is the key of an XCom that the operator writes.
-- `python.call@1`, `airflow.operator@1` and container operations have outputs. The other built-in operations have none.
+- `python.call@1`, `python.short_circuit@1`, `airflow.operator@1` and container operations have outputs. The other built-in operations have none.
 - A mapping with only `from`, or only `from` and `output`, is always a reference. With any other key, such as `{from: a, to: b}`, it is ordinary data.
 - A text such as `extract.output` is only a text.
 - The value keeps its type. An operator that takes only text, such as `env` of the `BashOperator`, needs a task that returns text.

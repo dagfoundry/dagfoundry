@@ -19,7 +19,12 @@ from dagfoundry.core.models import (
     freeze_mapping,
 )
 from dagfoundry.parsers.yaml import ParsedFile
-from dagfoundry.registry.operations import Operation, find_operation, is_output_reference
+from dagfoundry.registry.operations import (
+    Operation,
+    ParameterType,
+    find_operation,
+    is_output_reference,
+)
 from dagfoundry.validation.schema import (
     GroupSettings,
     PipelineFile,
@@ -118,6 +123,11 @@ def _build_task(
         for parameter in resolved_op.parameters:
             if parameter.accepts_outputs and parameter.name in parameters:
                 parameters[parameter.name] = link(parameters[parameter.name])
+            if parameter.type is ParameterType.TASK_NAMES:
+                names: Any = parameters[parameter.name]
+                parameters[parameter.name] = [
+                    find_name(name, task_id, known) or name for name in names
+                ]
         for port in resolved_op.input_ports:
             if port.name not in parameters:
                 continue

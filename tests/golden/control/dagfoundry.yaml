@@ -1,0 +1,5 @@
+version: 1
+
+callables:
+  choose: control_jobs:choose
+  is_open: control_jobs:is_open

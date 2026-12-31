@@ -1,6 +1,6 @@
 """Check that every `needs` entry names a task, and that no tasks need each other in a loop."""
 
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -21,7 +21,12 @@ from dagfoundry.core.groups import (
     resolve_groups,
 )
 from dagfoundry.core.wording import closest, did_you_mean
-from dagfoundry.registry.operations import Operation, find_operation, find_output_references
+from dagfoundry.registry.operations import (
+    Operation,
+    ParameterType,
+    find_operation,
+    find_output_references,
+)
 from dagfoundry.validation.schema import CheckedFile, UsableGroup, UsableTask
 
 # With more tasks than this, a list of them is too long to help.
@@ -98,6 +103,68 @@ def check_dependencies(
 
     edges = resolve_groups(entries, file.groups.keys())
     _check_cycles(edges, known, collector)
+    for owner, task in file.tasks.items():
+        choices = tuple(_choices(task, catalog))
+        found = {path: find_name(name, owner, known) for name, path in choices}
+        for name, path in choices:
+            if found[path] is None:
+                others = sorted(_names_from(owner, known))
+                report("DF101", path, f'Unknown task "{name}".', suggest_task(name, others))
+        _check_branch(owner, choices, found, edges, report, collector)
+
+
+def _choices(task: UsableTask, catalog: Collection[Operation]) -> Iterator[tuple[str, LogicalPath]]:
+    """Yield the name and the path of each task that a branch can choose."""
+    operation = find_operation(task.uses, catalog) if catalog and task.uses is not None else None
+    if not isinstance(operation, Operation) or task.parameters is None:
+        return
+    for parameter in operation.parameters:
+        names = task.parameters.get(parameter.name)
+        if parameter.type is ParameterType.TASK_NAMES and isinstance(names, list):
+            for index, name in enumerate(names):
+                if isinstance(name, str):
+                    yield name, (*task.path, "with", parameter.name, index)
+
+
+def _check_branch(
+    branch: str,
+    choices: Sequence[tuple[str, LogicalPath]],
+    found: Mapping[LogicalPath, str | None],
+    edges: Mapping[str, Mapping[str, _Written]],
+    report: Callable[[str, LogicalPath, str, str | None], None],
+    collector: DiagnosticCollector,
+) -> None:
+    """Report a choice that does not come right after its branch, and a task that never runs."""
+    can_run: set[str] = set()
+    for name, path in choices:
+        chosen = found[path]
+        if chosen is None:
+            continue
+        # Airflow starts a group with the tasks that need no other task in it.
+        inside = {task for task in edges if is_inside(task, chosen)}
+        first = {task for task in inside if inside.isdisjoint(edges[task])} or {chosen}
+        can_run |= first
+        if any(branch not in edges.get(task, ()) for task in first):
+            message = f'"{branch}" can choose "{name}", which does not come right after it.'
+            suggestion = None if chosen == branch else f'Add "{branch}" to the "needs" of "{name}".'
+            report("DF204", path, message, suggestion)
+    if not choices or None in found.values():
+        return
+    # What comes after a chosen task runs too, also if it needs the branch itself.
+    while more := {task for task in edges if not can_run.isdisjoint(edges[task])} - can_run:
+        can_run |= more
+    for task in edges:
+        if branch in edges[task] and task not in can_run:
+            written = edges[task][branch]
+            collector.add(
+                Diagnostic(
+                    code="DF204",
+                    location=written.location,
+                    path=written.path,
+                    message=f'Task "{task}" never runs, because "{branch}" cannot choose it.',
+                    suggestion=f'Add it to the "choices" of "{branch}".',
+                )
+            )
 
 
 def _names_from(owner: str, known: Collection[str]) -> Iterator[str]:

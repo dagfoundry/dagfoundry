@@ -27,6 +27,7 @@ CODES: Mapping[str, str] = MappingProxyType(
         "DF101": "Unknown reference",
         "DF102": "Duplicate DAG ID",
         "DF203": "Dependency cycle",
+        "DF204": "Branch that does not match its choices",
         "DF301": "Unknown operation",
         "DF302": "Missing parameter",
         "DF303": "Invalid parameter value",
