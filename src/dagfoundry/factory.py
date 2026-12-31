@@ -53,17 +53,6 @@ class DAGFactory:
         return {pipeline.model.dag_id: self._build(pipeline) for pipeline in result.pipelines}
 
     def _build(self, pipeline: "CompiledPipeline") -> "DAG":
-        from dagfoundry.airflow.builder import build_dag
+        from dagfoundry.airflow.builder import build_compiled
 
-        return build_dag(
-            pipeline.model,
-            pipeline.callables,
-            folder=pipeline.file.parent,
-            operations=pipeline.operations,
-            classes=pipeline.classes,
-            container_runtime=(
-                self._container_runtime
-                if self._container_runtime is not None
-                else pipeline.container_runtime
-            ),
-        )
+        return build_compiled(pipeline, self._container_runtime)
