@@ -1,6 +1,7 @@
 """Check DAG IDs across files, and tasks against the operation catalog."""
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 
 from dagfoundry.core.diagnostics import (
     Diagnostic,
@@ -25,6 +26,7 @@ from dagfoundry.registry.operations import (
     find_operation,
     is_class_path,
 )
+from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
 
 _TASK_FIELDS = frozenset(field_names(TaskSettings)) - {"with"}
@@ -79,6 +81,7 @@ def check_operations(
     collector: DiagnosticCollector,
     *,
     classes: OperatorClasses | None = None,
+    redaction: Redaction | None = None,
 ) -> None:
     """Check the operation and the parameters of every task in a file.
 
@@ -121,6 +124,7 @@ def check_operations(
                 path,
                 collector,
                 classes=classes,
+                redaction=redaction,
                 resolved_tasks=resolved_tasks,
                 all_task_ids=frozenset(file.tasks),
             )
@@ -170,6 +174,7 @@ def _check_parameters(
     collector: DiagnosticCollector,
     *,
     classes: OperatorClasses | None = None,
+    redaction: Redaction | None = None,
     resolved_tasks: Mapping[str, Operation] = {},
     all_task_ids: frozenset[str] = frozenset(),
 ) -> None:
@@ -220,6 +225,8 @@ def _check_parameters(
         for problem in raw_problems
         if callables is not None or problem.kind not in _PROJECT_PROBLEMS
     ]
+    redaction = redaction or Redaction()
+    marked = tuple(redaction.find_marked(operation.reference, argument_values))
     # A misspelled required parameter is one mistake, although it is both unknown and missing.
     misspelled = {_intended_parameter(problem) for problem in problems}
     for problem in problems:
@@ -228,6 +235,11 @@ def _check_parameters(
         # An output reference also has the wrong type for most parameters.
         if any(problem.path[: len(path)] == path for path in output_references):
             continue
+        if problem.hidden_found is not None and (
+            any(redaction.hides(name) for name in problem.path)
+            or any(problem.path[: len(path)] == path for path in marked)
+        ):
+            problem = replace(problem, found=problem.hidden_found)
         code, message, suggestion = _describe_parameter(problem, operation)
         report(code, problem.path, message, suggestion)
 

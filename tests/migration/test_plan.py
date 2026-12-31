@@ -8,7 +8,12 @@ from typing import Any
 
 import pytest
 
-from dagfoundry.compiler.diff import PlanDiff, render_diff_json, render_diff_text
+from dagfoundry.compiler.diff import (
+    PlanDiff,
+    render_diff_json,
+    render_diff_markdown,
+    render_diff_text,
+)
 from dagfoundry.compiler.risk import ChangeClass
 from dagfoundry.migration.plan import compare_dag_factory
 
@@ -390,3 +395,48 @@ def test_each_revision_has_its_own_defaults_folder(tmp_path: Path) -> None:
     assert b"default_args.retries: 1 -> 2" in plan(tmp_path, *paths, *folders).stdout
     assert plan(tmp_path, *paths, *folders[:2]).returncode == 2
     assert plan(tmp_path, *paths[2:], *folders).returncode == 2
+
+
+def test_sensitive_values_are_hidden(tmp_path: Path) -> None:
+    text = """a:
+  start_date: 2026-01-01
+  params: {api_token: MARK}
+  default_args: {conn: {password: MARK, user: ann}}
+  tasks:
+    password_reset:
+      operator: acme.Send
+      retries: COUNT
+      region: MARK
+      env_vars: [{name: DB_PASSWORD, value: MARK}]
+"""
+    project = "version: 1\nsensitive_names: [region]\n"
+    base, proposed = (
+        {
+            "d.yml": text.replace("MARK", mark).replace("COUNT", count),
+            "dagfoundry.yaml": project,
+        }
+        for mark, count in (("hunter2a", "3"), ("hunter2b", "4"))
+    )
+    diff = compare(tmp_path, base, proposed)
+    found = {name: (before, after) for name, before, after, *_ in changes(tmp_path, diff)}
+    hidden = ("(hidden)", "(hidden, changed)")
+    assert found == {
+        "params.api_token": hidden,
+        "default_args.conn.password": hidden,
+        # The name of the task is sensitive, but not the values in it.
+        "password_reset: retries": (3, 4),
+        "password_reset: region": hidden,
+        "password_reset: env_vars": tuple(
+            [{"name": "DB_PASSWORD", "value": value}] for value in hidden
+        ),
+    }
+    for render in (render_diff_text, render_diff_json, render_diff_markdown):
+        assert "hunter2" not in render(diff)
+
+
+def test_a_broken_project_file_stops_the_plan(tmp_path: Path) -> None:
+    files = {"d.yml": "a:\n  start_date: 2026-01-01\n  tasks: {t: {operator: acme.Send}}\n"}
+    base = write(tmp_path / "base", files)
+    proposed = write(tmp_path / "new", {**files, "dagfoundry.yaml": "version: 1\nsensitive: []\n"})
+    comparison = compare_dag_factory([base], [proposed])
+    assert comparison.diff is None and comparison.has_errors

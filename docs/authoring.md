@@ -139,7 +139,32 @@ Add `--format markdown` for a pull request comment or `--format json` for tools.
 | The outputs that a catalog declares for a container operation | `expected_outputs` on the task |
 | The `container_runtime` settings in `dagfoundry.yaml` | `container_image` and `container_runtime.<setting>` on the pipeline, and one `container_runtime` change on each container task |
 
-For an environment variable under `container_runtime`, the report says that it changed and never shows the value. Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
+Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
+
+#### Hidden values
+
+A report is often pasted into a pull request or a chat, so `plan` does not show a value that can be a secret. It says `(hidden)`, and `(hidden, changed)` if the value differs. The place of the change is still there. This holds for the text, Markdown and JSON formats, and the error messages of `validate` leave the same values out.
+
+```text
+parameters: {"token": "(hidden)", "url": "https://example.com"} -> {"token": "(hidden, changed)", "url": "https://example.com"}
+```
+
+These values are hidden, in either version of the files.
+
+- **By name:** the names that Airflow 3.4.1 hides in its own UI, such as `password`, `secret`, `token`, `api_key` and `dsn`. A longer name counts too, such as `DB_PASSWORD` or `X-Api-Key`, and so does `max_tokens`. The names count at any depth under `with`, for the default and the limits of a param, and in `container_runtime`. In a list such as `env_vars: [{name: DB_PASSWORD, value: ...}]` the value is hidden.
+- **By a name of your own:** list it under `sensitive_names` in `dagfoundry.yaml`. A name must match as a whole, and `*` stands for any text. Upper and lower case are the same, and so are `-` and `_`.
+- **By the catalog:** a container operation marks an argument with `writeOnly: true` or `format: password` in its JSON Schema. Pydantic writes both for a field of type `SecretStr`.
+- **Environment variables** under `container_runtime.environment_vars`, whatever their names are.
+
+```yaml
+# dagfoundry.yaml
+version: 1
+sensitive_names: [customer_ref, "*_db"]
+```
+
+A secret inside another text is not found, such as a password in a shell command or in a URL. Keep secrets in Airflow connections and variables, and not in pipeline files.
+
+Two kinds of files hold every value, because they are not reports. An [exported Python file](#export-python-files) needs them to run, and a saved plan needs them for the next comparison. `plan` takes the names for a saved plan from the closest `dagfoundry.yaml`, as it does for a pipeline file.
 
 #### Refuse risky changes
 
