@@ -27,7 +27,7 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, ErrorDetails, PydanticCustomError, core_schema
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
-from dagfoundry.core.duration import DURATION_PATTERN, parse_duration
+from dagfoundry.core.duration import DURATION_PATTERN, MAX_DURATION, parse_duration
 from dagfoundry.core.groups import join_id
 from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX_ACTIVE_TASKS
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
@@ -67,8 +67,6 @@ _MAX_NAME = 256
 # What it accepts for the ID of a task with the names of its groups, and for the name of a group.
 _MAX_ID = 250
 _MAX_GROUP_NAME = 200
-# Airflow adds a delay to the current time, which fails past the year 9999.
-_MAX_DURATION = timedelta(days=36500)
 
 # The types of a param, by the names that JSON Schema and Airflow use.
 PARAM_TYPES: Mapping[str, tuple[type, ...]] = {
@@ -230,8 +228,8 @@ def _read_duration(value: object) -> object:
         duration = timedelta.max
     if duration is None:
         raise invalid_value(f'"{value}" is not a duration.', how)
-    if duration > _MAX_DURATION:
-        raise invalid_value(f'"{value}" is too long.', f"Use up to {_MAX_DURATION.days}d.")
+    if duration > MAX_DURATION:
+        raise invalid_value(f'"{value}" is too long.', f"Use up to {MAX_DURATION.days}d.")
     return duration
 
 

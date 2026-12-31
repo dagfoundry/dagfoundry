@@ -15,6 +15,7 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
 from dagfoundry.compiler.project import Project
+from dagfoundry.core.duration import DURATION_PATTERN
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.operations import Operation, Parameter, ParameterType, PortSpec
 from dagfoundry.validation.schema import (
@@ -98,7 +99,7 @@ FIELD_DESCRIPTIONS: Mapping[type[BaseModel], Mapping[str, str]] = {
     },
     ProjectFile: {
         "version": "Selects the schema. Only 1 exists.",
-        "callables": "The Python callables that python.call@1 tasks can use, each as "
+        "callables": "The Python callables that tasks such as python.call@1 can use, each as "
         "package.module:function, by name.",
         "operators": "The operator classes that airflow.operator@1 tasks can use, each as "
         "package.module.ClassName, by name. Without this field every class is allowed.",
@@ -232,6 +233,12 @@ def _parameter(parameter: Parameter, project: Project | None) -> JsonSchemaValue
         schema = {"type": "object"}
         if parameter.reserved:
             schema["propertyNames"] = {"not": {"enum": list(parameter.reserved)}}
+    elif parameter.type is ParameterType.BOOLEAN:
+        schema = {"type": "boolean"}
+    elif parameter.type is ParameterType.DURATION:
+        schema = {"type": "string", "pattern": DURATION_PATTERN}
+    elif parameter.type is ParameterType.TASK_NAMES:
+        schema = {"type": "array", "items": {"type": "string"}, "minItems": 1}
     elif project is not None:
         known: Sequence[str] = ()
         if parameter.type is ParameterType.CALLABLE_NAME and project.callables is not None:

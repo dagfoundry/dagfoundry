@@ -1,0 +1,13 @@
+# expect: DF204 11:17 tasks.pick.with.choices[0]
+# expect: DF101 11:23 tasks.pick.with.choices[1]
+version: 1
+pipeline: {name: branch, schedule: null, start_date: "2026-01-01"}
+tasks:
+  pick:
+    uses: python.branch@1
+    with:
+      callable: choose
+      # "full" does not wait for the branch, and "chnges" does not exist.
+      choices: [full, chnges]
+  full: {uses: empty.run@1}
+  changes: {uses: empty.run@1, needs: [pick]}

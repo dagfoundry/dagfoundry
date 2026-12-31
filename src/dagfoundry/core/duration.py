@@ -3,6 +3,9 @@
 import re
 from datetime import timedelta
 
+# Airflow adds a delay to the current time, which fails past the year 9999.
+MAX_DURATION = timedelta(days=36500)
+
 _SHORT = re.compile(
     r"(?=\d)(?:(?P<weeks>\d+)w)?(?:(?P<days>\d+)d)?(?:(?P<hours>\d+)h)?"
     r"(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?",

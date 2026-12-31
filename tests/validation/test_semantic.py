@@ -24,7 +24,8 @@ from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operat
 ROOT = Path(__file__).parents[2]
 PIPELINE = 'version: 1\npipeline: {name: a, schedule: null, start_date: "2026-01-01"}\n'
 EVERY_OPERATION = (
-    'Use "empty.run@1", "shell.run@1", "sql.execute@1", "python.call@1" or "airflow.operator@1".'
+    'Use "empty.run@1", "shell.run@1", "sql.execute@1", "python.call@1", "python.branch@1", '
+    '"python.short_circuit@1", "dag.trigger@1", "dag.wait@1" or "airflow.operator@1".'
 )
 TABLE_COPIES = (Operation("table.copy", 1), Operation("table.copy", 2), Operation("table.drop", 1))
 

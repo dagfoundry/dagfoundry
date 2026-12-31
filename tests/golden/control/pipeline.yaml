@@ -1,0 +1,46 @@
+# A branch, a short circuit, and tasks that start and wait for other DAGs.
+version: 1
+pipeline: {name: control, schedule: "0 6 * * *", start_date: "2026-01-01"}
+tasks:
+  wait_for_orders:
+    uses: dag.wait@1
+    with: {dag: orders, task: load.items, offset: 1h30m, timeout: 2h}
+
+  wait_for_stock:
+    uses: dag.wait@1
+    with: {dag: stock}
+
+  choose:
+    uses: python.branch@1
+    with:
+      callable: choose
+      choices: [full, changes, report]
+      arguments: {day: "{{ ds }}"}
+    needs: [wait_for_orders, wait_for_stock]
+
+  full: {uses: empty.run@1, needs: [choose]}
+
+  # The callable chooses the group by its name.
+  changes:
+    needs: [choose]
+    tasks:
+      find: {uses: empty.run@1}
+      merge: {uses: empty.run@1, needs: [find]}
+
+  report:
+    uses: empty.run@1
+    needs: [choose, full, changes]
+    trigger_rule: none_failed_min_one_success
+
+  is_open:
+    uses: python.short_circuit@1
+    with: {callable: is_open}
+    needs: [report]
+
+  start_export:
+    uses: dag.trigger@1
+    with:
+      dag: export
+      conf: {is_open: {from: is_open}, day: "{{ ds }}"}
+      wait_for_completion: true
+    needs: [is_open]

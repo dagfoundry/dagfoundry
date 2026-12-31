@@ -1,5 +1,6 @@
 """Check DAG IDs across files, and tasks against the operation catalog."""
 
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
@@ -11,9 +12,11 @@ from dagfoundry.core.diagnostics import (
     RelatedLocation,
     SourceLocation,
 )
+from dagfoundry.core.duration import MAX_DURATION
 from dagfoundry.core.groups import find_name
 from dagfoundry.core.wording import closest, did_you_mean, one_of, with_article
 from dagfoundry.parsers.yaml import ParsedFile
+from dagfoundry.registry.builtin import DAG_WAIT
 from dagfoundry.registry.etl import validate_arguments_against_schema
 from dagfoundry.registry.operations import (
     CallableRegistry,
@@ -34,8 +37,8 @@ from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
 
 # For messages: where an output can come from, and where it can go.
-_RETURNS_VALUE = '"python.call@1", "airflow.operator@1" or a container operation'
-_ACCEPTS_OUTPUTS = '"arguments" of "python.call@1" or "airflow.operator@1"'
+_RETURNS_VALUE = 'an operation such as "python.call@1"'
+_ACCEPTS_OUTPUTS = '"arguments" of an operation such as "python.call@1"'
 _TASK_FIELDS = frozenset(field_names(TaskSettings)) - {"with"}
 # What other tools call the task field "retries".
 _RETRIES_NAMES = frozenset({"max_retries", "num_retries", "retry", "retry_count", "retry_limit"})
@@ -61,6 +64,41 @@ def check_duplicate_dag_ids(files: Iterable[CheckedFile], collector: DiagnosticC
     for dag_id, locations in definitions.items():
         if len(locations) > 1:
             collector.add(describe_duplicate(dag_id, locations, path))
+
+
+def check_awaited_tasks(files: Iterable[CheckedFile], collector: DiagnosticCollector) -> None:
+    """Report each wait for a task that the other DAG does not have, if its file is here too.
+
+    A DAG that no file has can come from elsewhere, such as a Python file.
+    """
+    files = tuple(files)
+    ids = Counter(file.dag_id for file in files)
+    # A file with an error can have tasks that were not read.
+    dags = {file.dag_id: file for file in files if ids[file.dag_id] == 1 and file.content}
+    for file in files:
+        for entry in file.tasks.values():
+            if entry.uses != DAG_WAIT.reference or entry.parameters is None:
+                continue
+            dag, task = (entry.parameters.get(name) for name in ("dag", "task"))
+            other = dags.get(dag) if isinstance(dag, str) else None
+            # A template has its value only in a run.
+            if other is None or not isinstance(task, str) or task in other.tasks or "{" in task:
+                continue
+            path = (*entry.path, "with", "task")
+            is_group = task in other.groups
+            collector.add(
+                Diagnostic(
+                    code="DF101",
+                    location=file.source.locate_value(path),
+                    path=path,
+                    message=f'"{task}" is a group of the DAG "{dag}", and not a task.'
+                    if is_group
+                    else f'The DAG "{dag}" has no task "{task}".',
+                    suggestion="Name one of its tasks."
+                    if is_group
+                    else did_you_mean(closest(task, other.tasks)),
+                )
+            )
 
 
 def describe_duplicate(
@@ -477,6 +515,9 @@ def _describe_parameter(
             f'"{problem.found}" is not the import path of a class.',
             f'Write "{example}".' if example == dotted else f'Write it like "{example}".',
         )
+    if problem.kind is ParameterProblemKind.INVALID_DURATION:
+        message = f'"{problem.found}" is not a duration from 1s to {MAX_DURATION.days}d.'
+        return "DF303", message, 'Write it like "5m", "1h30m" or "PT1H".'
     if problem.kind is ParameterProblemKind.RESERVED_ARGUMENT:
         argument = problem.path[-1]
         if argument in _TASK_FIELDS:

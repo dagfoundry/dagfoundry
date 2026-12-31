@@ -11,7 +11,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "The Python callables that python.call@1 tasks can use, each as package.module:function, by name.",
+      "description": "The Python callables that tasks such as python.call@1 can use, each as package.module:function, by name.",
       "type": "object"
     },
     "operators": {

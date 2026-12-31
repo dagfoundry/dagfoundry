@@ -30,7 +30,12 @@ from dagfoundry.core.diagnostics import (
 )
 from dagfoundry.core.groups import group_of
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
-from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
+from dagfoundry.registry.builtin import (
+    AIRFLOW_OPERATOR,
+    PYTHON_BRANCH,
+    PYTHON_OPERATIONS,
+    SQL,
+)
 from dagfoundry.registry.redaction import Redaction, redact, strict_equal
 
 _DagT = TypeVar("_DagT")
@@ -40,6 +45,7 @@ _Locate: TypeAlias = Callable[[str | None, LogicalPath], SourceLocation | None]
 # What a report still shows of a param whose name is sensitive.
 _SHOWN_OF_PARAM = frozenset({"type", "description"})
 _UNREADABLE = "unreadable"
+_USE_CALLABLES = frozenset(operation.reference for operation in PYTHON_OPERATIONS)
 # Starts the name of a change in one of the container settings.
 _SETTING = "container_runtime."
 
@@ -295,6 +301,12 @@ def _task_content(task: Mapping[str, Any], renames: Mapping[str, str]) -> str:
         return {name: follow(item) for name, item in value.items()}
 
     content = {name: follow(value) for name, value in task.items() if name != "task_id"}
+    if _reference(task) == PYTHON_BRANCH.reference:
+        parameters = content["parameters"]
+        # A choice comes after the branch, so its own new ID is not known yet. The name without
+        # the groups stays the same when a whole group gets another name.
+        choices = [name.rpartition(".")[2] for name in parameters["choices"]]
+        content["parameters"] = {**parameters, "choices": choices}
     needed = task.get("dependencies", ())
     content["dependencies"] = sorted(renames.get(name, name) for name in needed)
     return _fmt(content)
@@ -398,7 +410,7 @@ def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[s
                 # The Airflow adapter reads a file by the same rule, from the same folder.
                 if query.endswith(".sql"):
                     task["files"] = {"query": _file_fingerprint(compiled.file.parent / query)}
-            elif reference == PYTHON_CALLABLE.reference:
+            elif reference in _USE_CALLABLES:
                 name = task["parameters"]["callable"]
                 task["callable_path"] = compiled.callables.import_path(name)
             elif reference == AIRFLOW_OPERATOR.reference:

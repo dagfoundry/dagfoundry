@@ -18,7 +18,11 @@ from dagfoundry.registry.operations import CallableRegistry, Operation, Operator
 from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.dependencies import check_dependencies
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
-from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operations
+from dagfoundry.validation.semantic import (
+    check_awaited_tasks,
+    check_duplicate_dag_ids,
+    check_operations,
+)
 
 
 @dataclass(frozen=True)
@@ -106,7 +110,9 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
                 redaction=project.redaction,
             )
             checked.append((file, checked_file, project, catalog))
-    check_duplicate_dag_ids([checked_file for _, checked_file, _, _ in checked], collector)
+    files = [checked_file for _, checked_file, _, _ in checked]
+    check_duplicate_dag_ids(files, collector)
+    check_awaited_tasks(files, collector)
 
     # A duplicate DAG ID is reported once, but it is an error in each of its files.
     broken: set[str] = set()

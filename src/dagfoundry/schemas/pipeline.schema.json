@@ -679,6 +679,10 @@
                 "shell.run@1",
                 "sql.execute@1",
                 "python.call@1",
+                "python.branch@1",
+                "python.short_circuit@1",
+                "dag.trigger@1",
+                "dag.wait@1",
                 "airflow.operator@1"
               ]
             },
@@ -848,6 +852,197 @@
                 "additionalProperties": false,
                 "required": [
                   "callable"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "python.branch@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "python.branch@1",
+                "type": "object",
+                "properties": {
+                  "callable": {
+                    "type": "string",
+                    "description": "The name of the callable in dagfoundry.yaml."
+                  },
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "description": "Every task or group that the callable can choose. Each of them needs this task."
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "description": "The arguments to pass, by name. A value can be the output of another task, such as {from: extract}."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "callable",
+                  "choices"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "python.short_circuit@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "python.short_circuit@1",
+                "type": "object",
+                "properties": {
+                  "callable": {
+                    "type": "string",
+                    "description": "The name of the callable in dagfoundry.yaml."
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "description": "The arguments to pass, by name. A value can be the output of another task, such as {from: extract}."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "callable"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "dag.trigger@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "dag.trigger@1",
+                "type": "object",
+                "properties": {
+                  "dag": {
+                    "type": "string",
+                    "description": "The ID of the DAG to start."
+                  },
+                  "conf": {
+                    "type": "object",
+                    "description": "The configuration of the new run. A value can be the output of another task, such as {from: extract}."
+                  },
+                  "wait_for_completion": {
+                    "type": "boolean",
+                    "description": "Whether to wait for the end of the new run, and to fail if it fails. The default is false."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "dag"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "dag.wait@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "dag.wait@1",
+                "type": "object",
+                "properties": {
+                  "dag": {
+                    "type": "string",
+                    "description": "The ID of the DAG to wait for."
+                  },
+                  "task": {
+                    "type": "string",
+                    "description": "The ID of one task to wait for, with the names of its groups. Without it, the whole run has to succeed."
+                  },
+                  "offset": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How much earlier the logical date of the other run is, such as 1h. Without it, both runs have the same logical date."
+                  },
+                  "timeout": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long to wait before the task fails, such as 2h. Without it, the setting of the Airflow deployment applies, which is 7 days by default."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "dag"
                 ]
               },
               "bindings": {

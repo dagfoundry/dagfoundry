@@ -5,6 +5,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from importlib import import_module
 from operator import attrgetter
 from pathlib import Path
@@ -13,12 +14,29 @@ from typing import Any
 from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
-from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.python import (
+    BranchPythonOperator,
+    PythonOperator,
+    ShortCircuitOperator,
+)
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
+from airflow.providers.standard.sensors.external_task import ExternalTaskSensor
 from airflow.sdk import DAG, BaseOperator, TaskGroup, XComArg
 
 from dagfoundry.airflow.docker import create_container_operator
+from dagfoundry.core.duration import parse_duration
 from dagfoundry.core.models import OutputRef, TaskSpec, thaw_value
-from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, EMPTY, PYTHON_CALLABLE, SHELL, SQL
+from dagfoundry.registry.builtin import (
+    AIRFLOW_OPERATOR,
+    DAG_TRIGGER,
+    DAG_WAIT,
+    EMPTY,
+    PYTHON_BRANCH,
+    PYTHON_CALLABLE,
+    PYTHON_SHORT_CIRCUIT,
+    SHELL,
+    SQL,
+)
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
@@ -64,17 +82,48 @@ def _sql(task: AdapterInput) -> BaseOperator:
     )
 
 
-def _python_callable(task: AdapterInput) -> BaseOperator:
+def _python_callable(
+    task: AdapterInput, operator_class: type[PythonOperator] = PythonOperator
+) -> BaseOperator:
     name = task.parameters["callable"]
     arguments = task.parameters.get("arguments", {})
     function = _load_callable(task, name)
     _check_argument_names(task, name, function, arguments)
-    return PythonOperator(
+    return operator_class(
         python_callable=function,
         op_kwargs=arguments,
         # Airflow then keeps each value of the returned mapping under its own key as well.
         multiple_outputs=task.has_named_outputs,
         **task.common,
+    )
+
+
+def _trigger(task: AdapterInput) -> BaseOperator:
+    return TriggerDagRunOperator(
+        trigger_dag_id=task.parameters["dag"],
+        conf=task.parameters.get("conf"),
+        wait_for_completion=task.parameters.get("wait_for_completion", False),
+        **task.common,
+    )
+
+
+def _wait(task: AdapterInput) -> BaseOperator:
+    awaited = task.parameters.get("task")
+    durations = {
+        argument: parse_duration(task.parameters[name])
+        for name, argument in (("offset", "execution_delta"), ("timeout", "timeout"))
+        if name in task.parameters
+    }
+    arguments: dict[str, Any] = {**durations, **task.common}
+    return ExternalTaskSensor(
+        external_dag_id=task.parameters["dag"],
+        external_task_id=awaited,
+        # Without these states, Airflow waits until the timeout for a success that cannot come.
+        failed_states=["failed"] if awaited is None else ["failed", "upstream_failed"],
+        skipped_states=[] if awaited is None else ["skipped"],
+        # The task takes no place on a worker between two looks at the other DAG.
+        mode="reschedule",
+        **arguments,
     )
 
 
@@ -129,6 +178,14 @@ ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
     (SHELL.id, SHELL.version): _shell,
     (SQL.id, SQL.version): _sql,
     (PYTHON_CALLABLE.id, PYTHON_CALLABLE.version): _python_callable,
+    (PYTHON_BRANCH.id, PYTHON_BRANCH.version): partial(
+        _python_callable, operator_class=BranchPythonOperator
+    ),
+    (PYTHON_SHORT_CIRCUIT.id, PYTHON_SHORT_CIRCUIT.version): partial(
+        _python_callable, operator_class=ShortCircuitOperator
+    ),
+    (DAG_TRIGGER.id, DAG_TRIGGER.version): _trigger,
+    (DAG_WAIT.id, DAG_WAIT.version): _wait,
     (AIRFLOW_OPERATOR.id, AIRFLOW_OPERATOR.version): _airflow_operator,
 }
 

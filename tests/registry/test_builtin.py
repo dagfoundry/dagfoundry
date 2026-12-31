@@ -10,8 +10,12 @@ from ruamel.yaml import YAML
 
 from dagfoundry.registry.builtin import (
     BUILTIN_OPERATIONS,
+    DAG_TRIGGER,
+    DAG_WAIT,
     EMPTY,
+    PYTHON_BRANCH,
     PYTHON_CALLABLE,
+    PYTHON_SHORT_CIRCUIT,
     SHELL,
     SQL,
 )
@@ -53,6 +57,10 @@ def test_the_catalog_lists_the_built_in_operations() -> None:
         "shell.run@1",
         "sql.execute@1",
         "python.call@1",
+        "python.branch@1",
+        "python.short_circuit@1",
+        "dag.trigger@1",
+        "dag.wait@1",
         "airflow.operator@1",
     ]
 
@@ -77,6 +85,10 @@ def test_the_customer_example_is_valid() -> None:
         (SQL, "{connection: postgres_default, query: sql/no_such_file.sql}"),
         (PYTHON_CALLABLE, "callable: clean_orders"),
         (PYTHON_CALLABLE, "{callable: clean_orders, arguments: {}}"),
+        (PYTHON_BRANCH, "{callable: clean_orders, choices: [a, b]}"),
+        (PYTHON_SHORT_CIRCUIT, "{callable: clean_orders, arguments: {a: 1}}"),
+        (DAG_TRIGGER, "{dag: b, conf: {a: [1]}, wait_for_completion: false}"),
+        (DAG_WAIT, "{dag: b, task: g.a, offset: 1h30m, timeout: PT1H}"),
     ],
 )
 def test_correct_parameters_have_no_problems(operation: Operation, text: str) -> None:
@@ -90,6 +102,10 @@ def test_correct_parameters_have_no_problems(operation: Operation, text: str) ->
         (SHELL, (missing("command"),)),
         (SQL, (missing("connection"), missing("query"))),
         (PYTHON_CALLABLE, (missing("callable"),)),
+        (PYTHON_BRANCH, (missing("callable"), missing("choices"))),
+        (PYTHON_SHORT_CIRCUIT, (missing("callable"),)),
+        (DAG_TRIGGER, (missing("dag"),)),
+        (DAG_WAIT, (missing("dag"),)),
     ],
 )
 def test_every_missing_required_parameter_is_reported(

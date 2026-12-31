@@ -1,0 +1,136 @@
+{
+  "plan_version": 1,
+  "pipelines": [
+    {
+      "dag_id": "control",
+      "schedule": "0 6 * * *",
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "changes.find",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "choose"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "changes.merge",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "changes.find"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "choose",
+          "operation": "python.branch",
+          "operation_version": 1,
+          "parameters": {
+            "arguments": {
+              "day": "{{ ds }}"
+            },
+            "callable": "choose",
+            "choices": [
+              "full",
+              "changes",
+              "report"
+            ]
+          },
+          "dependencies": [
+            "wait_for_orders",
+            "wait_for_stock"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "full",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "choose"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "is_open",
+          "operation": "python.short_circuit",
+          "operation_version": 1,
+          "parameters": {
+            "callable": "is_open"
+          },
+          "dependencies": [
+            "report"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "report",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [
+            "changes.merge",
+            "choose",
+            "full"
+          ],
+          "retries": null,
+          "trigger_rule": "none_failed_min_one_success"
+        },
+        {
+          "task_id": "start_export",
+          "operation": "dag.trigger",
+          "operation_version": 1,
+          "parameters": {
+            "conf": {
+              "day": "{{ ds }}",
+              "is_open": {
+                "$output_ref": {
+                  "from": "is_open"
+                }
+              }
+            },
+            "dag": "export",
+            "wait_for_completion": true
+          },
+          "dependencies": [
+            "is_open"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_orders",
+          "operation": "dag.wait",
+          "operation_version": 1,
+          "parameters": {
+            "dag": "orders",
+            "offset": "1h30m",
+            "task": "load.items",
+            "timeout": "2h"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_stock",
+          "operation": "dag.wait",
+          "operation_version": 1,
+          "parameters": {
+            "dag": "stock"
+          },
+          "dependencies": [],
+          "retries": null
+        }
+      ]
+    }
+  ]
+}
