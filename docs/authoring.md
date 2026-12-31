@@ -88,6 +88,28 @@ When Airflow loads this file to run a task, `build_all()` returns only the DAG o
 
 To load one pipeline, give the path of its file: `DAGFactory("pipelines/orders.yaml")`. DagFoundry then reads only that file and the project file that applies to it, with its catalogs. An error in another pipeline file does not affect this DAG. With one Python file per pipeline, a DAG ID used in two pipeline files is not detected in Airflow, so still run `dagfoundry validate` on the whole folder.
 
+### Load the DAGs without a Python file
+
+Airflow 3.4 and later can read pipeline files itself, through its [Dag importer interface](https://airflow.apache.org/docs/apache-airflow/3.4.1/administration-and-deployment/dag-importers.html). Airflow calls this interface experimental and can change it in a minor release. DagFoundry tests it with Airflow 3.4.1. For any other version, the Python file above is the safe choice.
+
+Install DagFoundry where Airflow runs, and add this to `airflow.cfg`. The DAG processor, the workers and every place that runs `airflow dags` commands need the same setting.
+
+```ini
+[dag_processor]
+dag_importer_configs = ["dagfoundry.airflow.importer.PipelineImporter"]
+```
+
+Then put the pipeline files in the DAG folder, with `dagfoundry.yaml` and the SQL files they use.
+
+- Each file is loaded on its own. A file with an error is an import error that lists every problem in it, with its DF code, and the other files still load. An error in `dagfoundry.yaml` is shown for each pipeline of the project.
+- The Code tab in Airflow shows the YAML file, including the [values that reports hide](#hidden-values).
+- A DAG ID that two files use is not reported, because Airflow reads one file at a time. Run `dagfoundry validate` on the folder in CI.
+- The importer reads `.yaml` and `.yml` files, except project files, names that start with a dot, and what `.airflowignore` names. It skips a file with neither a `pipeline` nor a `tasks` key, such as a Compose file. That check is part of Airflow's `dag_discovery_safe_mode`, which is on by default.
+- A file in [Airflow's own YAML format](comparison.md#airflows-own-yaml-format), which names its `$schema`, goes on to Airflow's importer. Both kinds can be in one folder, so do not configure `YamlDagImporter` for these extensions as well.
+- Do not load the same pipeline file through `DAGFactory` too. Its DAG would then come from two files.
+
+To use it for one DAG bundle only, put the same list under `importers` in the entry of that bundle in `dag_bundle_config_list`.
+
 ### Test a pipeline without Airflow
 
 ```python

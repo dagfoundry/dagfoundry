@@ -11,8 +11,23 @@ from airflow.sdk import DAG, CronTriggerTimetable, Param
 
 from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
+from dagfoundry.compiler.compiler import CompiledPipeline
 from dagfoundry.core.models import OutputRef, ParamSpec, PipelineSpec, ScheduleSpec, TaskSpec
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
+
+
+def build_compiled(pipeline: CompiledPipeline, container_runtime: Any = None) -> DAG:
+    """Build the DAG of a compiled pipeline, with the container settings of its project or others."""
+    return build_dag(
+        pipeline.model,
+        pipeline.callables,
+        folder=pipeline.file.parent,
+        operations=pipeline.operations,
+        classes=pipeline.classes,
+        container_runtime=(
+            pipeline.container_runtime if container_runtime is None else container_runtime
+        ),
+    )
 
 
 def build_dag(
