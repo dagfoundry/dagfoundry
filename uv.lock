@@ -18,6 +18,15 @@ wheels = [
 ]
 
 [[package]]
+name = "aiofiles"
+version = "25.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/c3/534eac40372d8ee36ef40df62ec129bee4fdb5ad9706e58a29be53b2c970/aiofiles-25.1.0.tar.gz", hash = "sha256:a8d728f0a29de45dc521f18f07297428d56992a742f0cd2701ba86e44d23d5b2", size = 46354, upload-time = "2025-10-09T20:51:04.358Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl", hash = "sha256:abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695", size = 14668, upload-time = "2025-10-09T20:51:03.174Z" },
+]
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -362,6 +371,25 @@ wheels = [
 ]
 
 [[package]]
+name = "apache-airflow-providers-cncf-kubernetes"
+version = "12.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiofiles" },
+    { name = "apache-airflow" },
+    { name = "apache-airflow-providers-common-compat" },
+    { name = "asgiref" },
+    { name = "cryptography" },
+    { name = "kubernetes" },
+    { name = "kubernetes-asyncio" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b4/36/2e0e1894ac3ca6387d15367527fcbdd04af8356419b169a9ee28f1031ffb/apache_airflow_providers_cncf_kubernetes-12.0.0.tar.gz", hash = "sha256:a62dd2b1ed1878fdff2277060f08c68015ea9a46cd5519975cc7eee0cd019b42", size = 577785, upload-time = "2026-12-08T20:00:26.215Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/9f/1ef0e82924d6eefa454fe8d10436db754fff0544704077748c601863b020/apache_airflow_providers_cncf_kubernetes-12.0.0-py3-none-any.whl", hash = "sha256:afd7cfdb50b8f57af7e67a250b0af1c45be7331dd1f065ead47160e6793bd92d", size = 212257, upload-time = "2026-12-08T19:59:45.089Z" },
+]
+
+[[package]]
 name = "apache-airflow-providers-common-compat"
 version = "1.24.0"
 source = { registry = "https://pypi.org/simple" }
@@ -401,6 +429,24 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/06/66/15aa0fd5f457d09aada343da95d39360b911caf00373b4b402773ae80268/apache_airflow_providers_common_sql-3.2.0.tar.gz", hash = "sha256:97470aa0c54efa8c97af5a7bb81c0290b65c7782e8a2aad96c3c95028291a9d6", size = 170964, upload-time = "2026-12-08T20:00:30.535Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bd/71/3412ad8e4a7f5fb52173c6fdc7209a26f1fa29ea82a2b78ac2f7b29f1546/apache_airflow_providers_common_sql-3.2.0-py3-none-any.whl", hash = "sha256:dca29059d03ee498e3cf383f7a666ea5fcaaf614bef45341166b6090676958dc", size = 105892, upload-time = "2026-12-08T19:59:49.47Z" },
+]
+
+[[package]]
+name = "apache-airflow-providers-http"
+version = "6.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "apache-airflow" },
+    { name = "apache-airflow-providers-common-compat" },
+    { name = "asgiref" },
+    { name = "pydantic" },
+    { name = "requests" },
+    { name = "requests-toolbelt" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/e7/0edce8311d0d9bf6ebd09238bcedf5842faa249ab28441b9fcafb2d8f6e7/apache_airflow_providers_http-6.4.1.tar.gz", hash = "sha256:b8a6b761d4da34c6f545636b16135c635d3e85ee64f02cb6aaa0a55cded264bf", size = 91878, upload-time = "2026-12-08T20:00:37.541Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/10/0d/0f7c4e406360b5efb719c32c5707d974ae028c40acd126d0113e7bf56b36/apache_airflow_providers_http-6.4.1-py3-none-any.whl", hash = "sha256:69b10ad73c6cf0606aade9d2e392cb41250ff3ad9c9ef2146ff81e1f10cb988b", size = 38982, upload-time = "2026-12-08T19:59:58.079Z" },
 ]
 
 [[package]]
@@ -1031,7 +1077,9 @@ dependencies = [
 [package.dev-dependencies]
 airflow = [
     { name = "apache-airflow", marker = "python_full_version == '3.13.*'" },
+    { name = "apache-airflow-providers-cncf-kubernetes", marker = "python_full_version == '3.13.*'" },
     { name = "apache-airflow-providers-common-sql", marker = "python_full_version == '3.13.*'" },
+    { name = "apache-airflow-providers-http", marker = "python_full_version == '3.13.*'" },
     { name = "apache-airflow-providers-standard", marker = "python_full_version == '3.13.*'" },
     { name = "dag-factory", marker = "python_full_version == '3.13.*'" },
     { name = "kubernetes", marker = "python_full_version == '3.13.*'" },
@@ -1059,7 +1107,9 @@ requires-dist = [
 [package.metadata.requires-dev]
 airflow = [
     { name = "apache-airflow", marker = "python_full_version == '3.13.*'", specifier = "==3.4.1" },
+    { name = "apache-airflow-providers-cncf-kubernetes", marker = "python_full_version == '3.13.*'", specifier = "==12.0.0" },
     { name = "apache-airflow-providers-common-sql", marker = "python_full_version == '3.13.*'", specifier = "==3.2.0" },
+    { name = "apache-airflow-providers-http", marker = "python_full_version == '3.13.*'", specifier = "==6.4.1" },
     { name = "apache-airflow-providers-standard", marker = "python_full_version == '3.13.*'", specifier = "==1.22.1" },
     { name = "dag-factory", marker = "python_full_version == '3.13.*'", git = "https://github.com/astronomer/dag-factory?rev=2e2ca5ef312bd2e6615e4f65a073d7d1418d0232" },
     { name = "kubernetes", marker = "python_full_version == '3.13.*'", specifier = "==37.0.3" },
@@ -1830,6 +1880,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7b/d2/2f0bd547590150f192a35c2145de97e290b03234c66cd2b55a7a55bf41ba/kubernetes-37.0.3.tar.gz", hash = "sha256:862069ade8490916018a0a4e303050700f96f887edb5ec25db325a5212cb3923", size = 3358005, upload-time = "2026-11-18T16:17:23.942Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/98/dc/3437018bd8ff7b64cbf17ca58f5fed7c1a5514e53ad728eb3888b34e9938/kubernetes-37.0.3-py2.py3-none-any.whl", hash = "sha256:99a4d2154a884793e308e994a8808a64e548a17f2f525d52919eed1d9c2c58fe", size = 7511682, upload-time = "2026-11-18T16:17:21.76Z" },
+]
+
+[[package]]
+name = "kubernetes-asyncio"
+version = "36.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "certifi" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+    { name = "six" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/60/45/9e15f4268454636aee32d92ddeaa7128c71100308644bc79685292c1efcc/kubernetes_asyncio-36.1.0.tar.gz", hash = "sha256:6d979d82e5ebe490bea298e7843732a2336173236bae28e200434889443d4443", size = 1426205, upload-time = "2026-06-04T19:42:45.669Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/dc/695601e3a6f08ca3d6035d300a944974c17084050591faec6e1de39e4a4e/kubernetes_asyncio-36.1.0-py3-none-any.whl", hash = "sha256:6d25915d1abff24fceda551a502208d986f674d72586297aa58bc7d55e7feaf3", size = 3044531, upload-time = "2026-06-04T19:42:43.84Z" },
 ]
 
 [[package]]
@@ -3487,6 +3554,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/42/f2/05f29bc3913aea15eb670be136045bf5c5bbf4b99ecb839da9b422bb2c85/requests-oauthlib-2.0.0.tar.gz", hash = "sha256:b3dffaebd884d8cd778494369603a9e7b58d29111bf6b41bdc2dcd87203af4e9", size = 55650, upload-time = "2024-03-22T20:32:29.939Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl", hash = "sha256:7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36", size = 24179, upload-time = "2024-03-22T20:32:28.055Z" },
+]
+
+[[package]]
+name = "requests-toolbelt"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/61/d7545dafb7ac2230c70d38d31cbfe4cc64f7144dc41f6e4e4b78ecd9f5bb/requests-toolbelt-1.0.0.tar.gz", hash = "sha256:7681a0a3d047012b5bdc0ee37d7f8f07ebe76ab08caeccfc3921ce23c88d5bc6", size = 206888, upload-time = "2023-05-01T04:11:33.229Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3f/51/d4db610ef29373b879047326cbf6fa98b6c1969d6f6dc423279de2b1be2c/requests_toolbelt-1.0.0-py2.py3-none-any.whl", hash = "sha256:cccfdd665f0a24fcf4726e690f65639d272bb0637b9b92dfd91a5568ccf6bd06", size = 54481, upload-time = "2023-05-01T04:11:28.427Z" },
 ]
 
 [[package]]

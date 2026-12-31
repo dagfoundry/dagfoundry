@@ -40,12 +40,13 @@ dev = [
 # The versions are the first test matrix in docs/plan.md. Change both together.
 airflow = [
     "apache-airflow==3.4.1",
+    "apache-airflow-providers-cncf-kubernetes==12.0.0",
     "apache-airflow-providers-common-sql==3.2.0",
+    "apache-airflow-providers-http==6.4.1",
     "apache-airflow-providers-standard==1.22.1",
     # The parity test compares the reader with this commit, whose rules it follows. It is named in
     # src/dagfoundry/migration/dagfactory.py and docs/dag-factory.md too.
     "dag-factory @ git+https://github.com/astronomer/dag-factory@2e2ca5ef312bd2e6615e4f65a073d7d1418d0232",
-    # Only for the objects in one of the dag-factory examples.
     "kubernetes==37.0.3",
 ]
 

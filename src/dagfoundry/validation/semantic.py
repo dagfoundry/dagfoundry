@@ -24,6 +24,7 @@ from dagfoundry.registry.operations import (
     OperatorClasses,
     ParameterProblem,
     ParameterProblemKind,
+    ParameterType,
     PortSpec,
     ReferenceProblem,
     ReferenceProblemKind,
@@ -241,6 +242,7 @@ def _check_parameters(
         )
 
     parameters = operation.parameters
+    parameter_types = {item.name: item.type for item in parameters}
     port_names = {port.name for port in operation.input_ports}
     if port_names:
         for port in operation.input_ports:
@@ -259,7 +261,9 @@ def _check_parameters(
             "DF306",
             path,
             f'"{operation.reference}" does not take an output here.',
-            "Give the argument a name, such as records: {from: extract}."
+            "Put it in the list, such as [{from: extract}]."
+            if in_arguments and parameter_types[str(path[0])] is ParameterType.STRING_LIST
+            else "Give the argument a name, such as records: {from: extract}."
             if in_arguments
             else f"Pass it under {_ACCEPTS_OUTPUTS}, or use a shared table or file.",
         )
@@ -400,6 +404,9 @@ def _check_output_reference(
     task, output = str(reference["from"]), reference.get("output")
     # check_dependencies reports an unknown task, and a group, as DF101.
     producer = resolved_tasks.get(find_task(task) or "")
+    if producer is not None and producer.returns_value and not producer.names_outputs and output:
+        message = f'Task "{task}" returns one text, which has no named outputs.'
+        report("DF306", (*path, "output"), message, 'Remove "output".')
     if producer is None or producer.returns_value:
         return
     names = [port.name for port in producer.output_ports]
@@ -426,9 +433,18 @@ def _refused_references(
         # `from` can be a field of its own in the arguments schema.
         yield from _output_references(values)
         return
+    text_mappings = {
+        item.name for item in operation.parameters if item.type is ParameterType.STRING_MAPPING
+    }
     for name, value in values.items():
         if is_output_reference(value):
-            yield (name,)
+            if (name,) not in accepted:
+                yield (name,)
+        elif name in text_mappings and isinstance(value, dict):
+            # Nothing but a text belongs here, so `{from: extract}` cannot be data.
+            for key, item in value.items():
+                if is_output_reference(item) and (name, key) not in accepted:
+                    yield (name, key)
         else:
             nested = ((name, *path) for path in _output_references(value))
             yield from (path for path in nested if path not in accepted)
@@ -491,6 +507,22 @@ def _describe_parameter(
     """Return the code, message and suggestion for a problem in a task's `with` values."""
     name = problem.path[0]
     suggestion: str | None
+    if problem.kind is ParameterProblemKind.MISSING_PARAMETER and problem.known_names:
+        names = one_of([f'"{option}"' for option in problem.known_names])
+        return "DF302", f"Missing parameter {names}.", 'Add one of them under "with".'
+    if problem.kind is ParameterProblemKind.CONFLICTING_PARAMETER:
+        message = f'"{name}" and "{problem.found}" cannot be used together.'
+        return "DF303", message, "Remove one of them."
+    if problem.kind is ParameterProblemKind.EXCLUDED_BY_OPTION:
+        message = f'"{name}" is not sent with the {problem.expected} {problem.found}.'
+        return "DF303", message, f'Give another "{problem.expected}", such as POST.'
+    if problem.kind is ParameterProblemKind.INVALID_OPTION:
+        option = closest(str(problem.found), problem.known_names)
+        message = f'"{problem.found}" is not a valid {name}.'
+        return "DF303", message, did_you_mean(option) or _use(problem.known_names)
+    if problem.kind is ParameterProblemKind.INVALID_MOMENT:
+        message = f'"{problem.found}" is not a date and time with an offset.'
+        return "DF303", message, 'Write it like "2026-01-01T08:00:00+00:00", or use a template.'
     if problem.kind is ParameterProblemKind.MISSING_PARAMETER:
         return "DF302", f'Missing parameter "{name}".', 'Add it under "with".'
     if problem.kind is ParameterProblemKind.UNREGISTERED_CALLABLE:

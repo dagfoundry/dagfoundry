@@ -61,8 +61,27 @@ def test_the_catalog_lists_the_built_in_operations() -> None:
         "python.short_circuit@1",
         "dag.trigger@1",
         "dag.wait@1",
+        "file.wait@1",
+        "time.wait@1",
+        "http.request@1",
+        "http.wait@1",
+        "kubernetes.pod@1",
         "airflow.operator@1",
     ]
+
+
+def test_the_documentation_has_every_parameter() -> None:
+    text = (EXAMPLES.parent / "docs/operations.md").read_text(encoding="utf-8")
+    rows = [line.split(" | ") for line in text.splitlines() if line.startswith("| `")]
+    documented = {(row[0].strip("| `"), row[1].strip("`")): row[3] for row in rows if len(row) == 5}
+    assert documented == {
+        (operation.reference, parameter.name): "Yes" if parameter.required else "No"
+        for operation in BUILTIN_OPERATIONS
+        for parameter in operation.parameters
+    }
+    for operation in BUILTIN_OPERATIONS:
+        if operation.provider is not None:
+            assert f"`{operation.provider.requirement}`" in text
 
 
 def test_the_customer_example_is_valid() -> None:

@@ -1,0 +1,62 @@
+# expect: DF302 23:5 tasks.file_missing.with.path
+# expect: DF303 26:36 tasks.file_wrong.with.mode
+# expect: DF302 29:5 tasks.time_missing.with.until
+# expect: DF303 32:19 tasks.time_wrong.with.until
+# expect: DF303 35:50 tasks.time_both.with.delay
+# expect: DF303 38:20 tasks.request_wrong.with.method
+# expect: DF305 38:45 tasks.request_wrong.with.check
+# expect: DF303 41:36 tasks.request_without_method.with.body
+# expect: DF304 44:12 tasks.request_unknown.with.endpoit
+# expect: DF302 47:5 tasks.api_missing.with.endpoint
+# expect: DF303 50:45 tasks.api_wrong.with.poke_interval
+# expect: DF302 53:5 tasks.pod_missing.with.image
+# expect: DF303 56:39 tasks.pod_wrong.with.command
+# expect: DF303 56:61 tasks.pod_wrong.with.args[0]
+# expect: DF303 56:79 tasks.pod_wrong.with.limits.cpu
+# expect: DF306 59:54 tasks.key_of_text.with.endpoint.output
+# expect: DF306 62:36 tasks.list_in_place.with.args
+version: 1
+pipeline: {name: bad_waits, schedule: null, start_date: "2026-01-01"}
+tasks:
+  file_missing:
+    uses: file.wait@1
+    with: {connection: landing}
+  file_wrong:
+    uses: file.wait@1
+    with: {path: orders.csv, mode: rescheduled}
+  time_missing:
+    uses: time.wait@1
+    with: {timeout: 1h}
+  time_wrong:
+    uses: time.wait@1
+    with: {until: "2026-01-01 08:00"}
+  time_both:
+    uses: time.wait@1
+    with: {until: "2026-01-01T08:00:00Z", delay: 5m}
+  request_wrong:
+    uses: http.request@1
+    with: {method: post, body: "{}", check: has_row}
+  request_without_method:
+    uses: http.request@1
+    with: {endpoint: orders, body: "{}"}
+  request_unknown:
+    uses: http.request@1
+    with: {endpoit: orders}
+  api_missing:
+    uses: http.wait@1
+    with: {connection: orders_api}
+  api_wrong:
+    uses: http.wait@1
+    with: {endpoint: health, poke_interval: 30}
+  pod_missing:
+    uses: kubernetes.pod@1
+    with: {command: [python]}
+  pod_wrong:
+    uses: kubernetes.pod@1
+    with: {image: transform, command: python run.py, args: [1], limits: {cpu: 2}}
+  key_of_text:
+    uses: http.request@1
+    with: {endpoint: {from: request_unknown, output: id}}
+  list_in_place:
+    uses: kubernetes.pod@1
+    with: {image: transform, args: {from: request_unknown}}
