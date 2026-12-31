@@ -38,7 +38,7 @@ The trigger is 02:00 UTC. An explicit start date avoids a moving boundary. The `
 
 ### Pass data and reuse templates
 
-**Planned** for v0.3. Passing data between container operations [already works](schema.md#pass-an-output-to-another-task).
+**Planned** for v0.3. Passing data between tasks [already works](schema.md#pass-an-output-to-another-task).
 
 See [database ingestion](../examples/templates/database_ingestion.yaml) and its [customer and order instances](../examples/ingestion.yaml). Each instance supplies a source and target table. The template declares the steps once.
 

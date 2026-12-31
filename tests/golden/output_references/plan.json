@@ -1,0 +1,88 @@
+{
+  "plan_version": 1,
+  "pipelines": [
+    {
+      "dag_id": "passing",
+      "schedule": null,
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "extract",
+          "operation": "python.call",
+          "operation_version": 1,
+          "parameters": {
+            "callable": "extract"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "report",
+          "operation": "airflow.operator",
+          "operation_version": 1,
+          "parameters": {
+            "arguments": {
+              "bash_command": "test \"$TOTAL\" = 6",
+              "env": {
+                "TOTAL": {
+                  "$output_ref": {
+                    "from": "warehouse.load"
+                  }
+                }
+              }
+            },
+            "class": "airflow.providers.standard.operators.bash.BashOperator"
+          },
+          "dependencies": [
+            "warehouse.load"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "warehouse.load",
+          "operation": "python.call",
+          "operation_version": 1,
+          "parameters": {
+            "arguments": {
+              "batches": [
+                {
+                  "rows": {
+                    "$output_ref": {
+                      "from": "extract",
+                      "output": "rows"
+                    }
+                  }
+                },
+                "plain"
+              ],
+              "count": {
+                "$output_ref": {
+                  "from": "extract",
+                  "output": "count"
+                }
+              },
+              "everything": {
+                "$output_ref": {
+                  "from": "extract"
+                }
+              },
+              "period": {
+                "from": "extract",
+                "to": "2026-02-01"
+              }
+            },
+            "callable": "load"
+          },
+          "dependencies": [
+            "extract"
+          ],
+          "retries": null
+        }
+      ]
+    }
+  ]
+}

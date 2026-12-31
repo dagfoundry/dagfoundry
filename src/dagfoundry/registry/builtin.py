@@ -45,9 +45,12 @@ PYTHON_CALLABLE = Operation(
             "arguments",
             ParameterType.JSON_MAPPING,
             required=False,
-            description="The arguments to pass, by name.",
+            accepts_outputs=True,
+            description="The arguments to pass, by name. A value can be the output of another "
+            "task, such as {from: extract}.",
         ),
     ),
+    returns_value=True,
 )
 
 # Any operator class, for work that no other operation covers.
@@ -66,9 +69,12 @@ AIRFLOW_OPERATOR = Operation(
             required=False,
             # DagFoundry gives these to every operator itself.
             reserved=("dag", "task_group", "task_id", *TASK_SETTINGS),
-            description="The arguments of the constructor of the class, by name.",
+            accepts_outputs=True,
+            description="The arguments of the constructor of the class, by name. A value can be "
+            "the output of another task, such as {from: extract}.",
         ),
     ),
+    returns_value=True,
 )
 
 BUILTIN_OPERATIONS = (EMPTY, SHELL, SQL, PYTHON_CALLABLE, AIRFLOW_OPERATOR)

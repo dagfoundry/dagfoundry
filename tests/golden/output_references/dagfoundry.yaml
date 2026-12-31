@@ -1,0 +1,5 @@
+version: 1
+
+callables:
+  extract: passing_jobs:extract
+  load: passing_jobs:load

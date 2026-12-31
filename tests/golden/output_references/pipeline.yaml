@@ -1,0 +1,29 @@
+# Every way to pass an output between built-in operations. No task has `needs`.
+version: 1
+pipeline: {name: passing, schedule: null, start_date: "2026-01-01"}
+tasks:
+  # It comes before the tasks that it takes outputs from.
+  report:
+    uses: airflow.operator@1
+    with:
+      class: airflow.providers.standard.operators.bash.BashOperator
+      arguments:
+        bash_command: test "$TOTAL" = 6
+        env: {TOTAL: {from: warehouse.load}}
+
+  extract:
+    uses: python.call@1
+    with: {callable: extract}
+
+  warehouse:
+    tasks:
+      load:
+        uses: python.call@1
+        with:
+          callable: load
+          arguments:
+            everything: {from: extract}
+            count: {from: extract, output: count}
+            batches: [{rows: {from: extract, output: rows}}, plain]
+            # Another key makes it an ordinary mapping.
+            period: {from: extract, to: "2026-02-01"}

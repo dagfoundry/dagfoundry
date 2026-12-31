@@ -3,7 +3,7 @@
 import keyword
 import math
 import re
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal
@@ -32,6 +32,8 @@ class Parameter:
     required: bool = True
     # The keys that a mapping cannot have, because DagFoundry sets them.
     reserved: tuple[str, ...] = ()
+    # Whether the values in a mapping can be outputs of other tasks.
+    accepts_outputs: bool = False
     # What it means, for an editor to show.
     description: str | None = None
 
@@ -58,6 +60,8 @@ class Operation:
     output_ports: tuple[PortSpec, ...] = ()
     binding_keys: tuple[str, ...] = ()
     arguments_schema: Mapping[str, Any] | None = None
+    # Whether another task can take what a run of this operation returns.
+    returns_value: bool = False
 
     @property
     def reference(self) -> str:
@@ -109,6 +113,37 @@ def find_operation(uses: str, catalog: Collection[Operation]) -> Operation | Ref
     if versions:
         return ReferenceProblem(ReferenceProblemKind.UNKNOWN_VERSION, uses, versions)
     return ReferenceProblem(ReferenceProblemKind.UNKNOWN_OPERATION, uses, everything)
+
+
+def is_output_reference(value: object) -> bool:
+    """Say whether a value has the form `{from: extract}` or `{from: extract, output: key}`."""
+    return isinstance(value, dict) and "from" in value and value.keys() <= {"from", "output"}
+
+
+def find_output_references(
+    operation: Operation, values: Mapping[str, object]
+) -> Iterator[tuple[tuple[str | int, ...], dict[str, object]]]:
+    """Find each reference to an output where a built-in operation accepts one, and its path."""
+
+    def find(
+        value: object, path: tuple[str | int, ...]
+    ) -> Iterator[tuple[tuple[str | int, ...], dict[str, object]]]:
+        items: Iterable[tuple[str | int, object]] = ()
+        if isinstance(value, dict):
+            items = value.items()
+        elif isinstance(value, list):
+            items = enumerate(value)
+        for key, item in items:
+            if isinstance(item, dict) and is_output_reference(item):
+                yield (*path, key), item
+            else:
+                yield from find(item, (*path, key))
+
+    for parameter in operation.parameters:
+        value = values.get(parameter.name)
+        # The mapping itself cannot be one, because each value in it needs a name.
+        if parameter.accepts_outputs and not is_output_reference(value):
+            yield from find(value, (parameter.name,))
 
 
 class CallableRegistry:

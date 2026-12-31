@@ -30,7 +30,7 @@ These checks run offline. They do not open SQL files, look up connections or imp
 
 Types are strict. `command: 42` is an error because YAML reads `42` as an integer. Write `command: "42"` instead.
 
-`arguments` can hold strings, numbers, booleans, null, lists and mappings with string keys. Lists and mappings can be nested. Dates, `.nan` and `.inf` are errors. YAML reads an unquoted `2026-01-01` as a date, so put quotes around it.
+`arguments` can hold strings, numbers, booleans, null, lists, mappings with string keys and [outputs of other tasks](schema.md#pass-an-output-to-another-task), such as `{from: extract}`. Lists and mappings can be nested. Dates, `.nan` and `.inf` are errors. YAML reads an unquoted `2026-01-01` as a date, so put quotes around it.
 
 ## Example
 
@@ -95,6 +95,7 @@ Offline, DagFoundry checks that `class` is written like an import path and that 
 
 - Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `task_id`, `task_group` and `dag`, because DagFoundry sets them.
 - The arguments reach the class unchanged. The class decides which of them are templates.
+- The [output of another task](schema.md#pass-an-output-to-another-task) works only in an argument that the class lists in its `template_fields`. Airflow fills in no others.
 - An argument that must be a Python object, such as a function, cannot be written.
 - Some operators load a file when an argument ends like a file name, such as `.sql` or `.sh`. Airflow then looks next to the Python file that defines the DAG, not next to the pipeline file. `plan` does not report a change in such a file. Use `shell.run@1` and `sql.execute@1` for commands and queries.
 
@@ -131,5 +132,6 @@ Some mistakes cannot be found offline. These stop the DAG from loading, and Airf
 - A callable that cannot be imported.
 - A name under `arguments` that the callable does not accept.
 - An operator class that cannot be imported, that is not an operator, or that refuses its arguments.
+- An output of another task in an operator argument that is not a template field.
 
-An [exported file](authoring.md#export-python-files) does not check that a class is an operator. Load the pipeline with `DAGFactory` once to find that mistake.
+An [exported file](authoring.md#export-python-files) does not check that a class is an operator, or that an output goes to a template field. Load the pipeline with `DAGFactory` once to find these mistakes.

@@ -425,6 +425,7 @@ def render_python_dag(
                 },
                 pipeline_folder=compiled.file.parent,
                 dag_id=pipeline.dag_id,
+                has_named_outputs=task.task_id in pipeline.tasks_with_named_outputs,
             )
         )
 
@@ -518,6 +519,7 @@ def _render_task(
     class_names: Mapping[str, str],
     pipeline_folder: Path,
     dag_id: str,
+    has_named_outputs: bool,
 ) -> list[str]:
     op_ref = f"{task.operation}@{task.operation_version}"
     params = {name: thaw_value(value) for name, value in task.parameters.fields}
@@ -574,7 +576,7 @@ def _render_task(
         cname = str(params["callable"])
         arguments = params.get("arguments", {})
         function = callable_aliases[cname]
-        op_kwargs = repr(arguments)
+        op_kwargs = _value_expr(arguments, var_names)
         if arguments:
             op_kwargs = f"_check_arguments({task.task_id!r}, {cname!r}, {function}, {op_kwargs})"
         return [
@@ -582,6 +584,7 @@ def _render_task(
             *task_id,
             f"        python_callable={function},",
             f"        op_kwargs={op_kwargs},",
+            *(["        multiple_outputs=True,"] if has_named_outputs else []),
             *settings_args,
             "    )",
         ]
@@ -591,7 +594,7 @@ def _render_task(
         return [
             f"    {var} = {class_names[task.task_id]}(",
             *task_id,
-            *_keyword_arguments(operator_arguments),
+            *_keyword_arguments(operator_arguments, var_names),
             *settings_args,
             "    )",
         ]
@@ -602,7 +605,7 @@ def _render_task(
     container_args: dict[str, Any] = {}
     for name, value in params.items():
         if name in port_names:
-            input_entries.append(f"{name!r}: {_render_port_expr(value, var_names)}")
+            input_entries.append(f"{name!r}: {_value_expr(value, var_names)}")
         else:
             container_args[name] = value
 
@@ -674,7 +677,7 @@ def _import_classes(
     return statements, names
 
 
-def _keyword_arguments(arguments: Mapping[str, Any]) -> list[str]:
+def _keyword_arguments(arguments: Mapping[str, Any], var_names: Mapping[str, str]) -> list[str]:
     """Render the arguments of a call. A name that Python cannot write there goes in a mapping."""
     plain = {
         name: value
@@ -683,8 +686,8 @@ def _keyword_arguments(arguments: Mapping[str, Any]) -> list[str]:
     }
     others = {name: value for name, value in arguments.items() if name not in plain}
     return [
-        *(f"        {name}={value!r}," for name, value in plain.items()),
-        *([f"        **{others!r},"] if others else []),
+        *(f"        {name}={_value_expr(value, var_names)}," for name, value in plain.items()),
+        *([f"        **{_value_expr(others, var_names)},"] if others else []),
     ]
 
 
@@ -724,14 +727,16 @@ def _reference(task: TaskSpec) -> str:
     return f"{task.operation}@{task.operation_version}"
 
 
-def _render_port_expr(value: object, var_names: Mapping[str, str]) -> str:
+def _value_expr(value: object, var_names: Mapping[str, str]) -> str:
+    """Render a value as `repr` does, with the output of a task for each reference to one."""
     if isinstance(value, OutputRef):
-        return f"{var_names[value.producer]}.output[{value.output!r}]"
+        output = f"{var_names[value.producer]}.output"
+        return output if value.output is None else f"{output}[{value.output!r}]"
+    if isinstance(value, dict):
+        items = (f"{name!r}: {_value_expr(item, var_names)}" for name, item in value.items())
+        return "{" + ", ".join(items) + "}"
     if isinstance(value, list):
-        items = ", ".join(
-            _render_port_expr(item, var_names) for item in value if isinstance(item, OutputRef)
-        )
-        return f"[{items}]"
+        return f"[{', '.join(_value_expr(item, var_names) for item in value)}]"
     return repr(value)
 
 

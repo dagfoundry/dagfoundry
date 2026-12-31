@@ -13,7 +13,13 @@ from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
 from dagfoundry.airflow.taskgroups import create_groups
 from dagfoundry.compiler.compiler import CompiledPipeline
-from dagfoundry.core.models import OutputRef, ParamSpec, PipelineSpec, ScheduleSpec, TaskSpec
+from dagfoundry.core.models import (
+    ParamSpec,
+    PipelineSpec,
+    ScheduleSpec,
+    TaskSpec,
+    find_output_refs,
+)
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
@@ -65,6 +71,7 @@ def build_dag(
     )
     operation_map = {(op.id, op.version): op for op in operations}
     groups = create_groups((task.task_id for task in pipeline.tasks), dag)
+    named = pipeline.tasks_with_named_outputs
     operators: dict[str, Any] = {}
     for task in _ordered_tasks(pipeline.tasks):
         operators[task.task_id] = create_operator(
@@ -77,6 +84,7 @@ def build_dag(
             container_runtime=container_runtime,
             classes=classes,
             groups=groups,
+            has_named_outputs=task.task_id in named,
         )
     for task in pipeline.tasks:
         operators[task.task_id].set_upstream([operators[name] for name in task.dependencies])
@@ -98,11 +106,7 @@ def _ordered_tasks(tasks: tuple[TaskSpec, ...]) -> list[TaskSpec]:
     by_id = {task.task_id: task for task in tasks}
     sorter: TopologicalSorter[str] = TopologicalSorter()
     for task in tasks:
-        sorter.add(task.task_id)
-        for _, value in task.parameters.fields:
-            for item in value if isinstance(value, tuple) else (value,):
-                if isinstance(item, OutputRef):
-                    sorter.add(task.task_id, item.producer)
+        sorter.add(task.task_id, *(ref.producer for ref in find_output_refs(task.parameters)))
     return [by_id[task_id] for task_id in sorter.static_order() if task_id in by_id]
 
 

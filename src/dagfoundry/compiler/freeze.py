@@ -19,7 +19,7 @@ from dagfoundry.core.models import (
     freeze_mapping,
 )
 from dagfoundry.parsers.yaml import ParsedFile
-from dagfoundry.registry.operations import Operation, find_operation
+from dagfoundry.registry.operations import Operation, find_operation, is_output_reference
 from dagfoundry.validation.schema import (
     GroupSettings,
     PipelineFile,
@@ -99,11 +99,25 @@ def _build_task(
 
     def reference(raw: dict[str, object]) -> OutputRef:
         written = str(raw["from"])
-        ref = OutputRef(find_name(written, task_id, known) or written, str(raw["output"]))
+        output = str(raw["output"]) if "output" in raw else None
+        ref = OutputRef(find_name(written, task_id, known) or written, output)
         implied_deps.add(ref.producer)
         return ref
 
-    if isinstance(resolved_op, Operation) and resolved_op.input_ports:
+    def link(value: object) -> object:
+        """Copy a value with a reference in place of each mapping that is one."""
+        if isinstance(value, dict):
+            return (
+                reference(value)
+                if is_output_reference(value)
+                else {name: link(item) for name, item in value.items()}
+            )
+        return [link(item) for item in value] if isinstance(value, list) else value
+
+    if isinstance(resolved_op, Operation):
+        for parameter in resolved_op.parameters:
+            if parameter.accepts_outputs and parameter.name in parameters:
+                parameters[parameter.name] = link(parameters[parameter.name])
         for port in resolved_op.input_ports:
             if port.name not in parameters:
                 continue
