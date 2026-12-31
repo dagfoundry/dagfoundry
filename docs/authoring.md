@@ -106,19 +106,26 @@ def test_customer_schedule():
 
 ### Review the resolved configuration
 
-`plan` compares two copies of the pipelines. `--base` takes files or folders, not a Git branch, so check out the old version in another folder first.
+`plan` compares two versions of the pipelines. `--base-ref` takes a Git branch, tag or commit, and reads the same paths from it.
 
 ```console
-$ git worktree add ../base main
-$ dagfoundry plan --base ../base/pipelines pipelines
+$ dagfoundry plan --base-ref main pipelines
 ~ DAG customer_pipeline (modified)
     ~ task transform
         parameters: {"command": "python transform.py"} -> {"command": "python transform_v2.py"}
-          ../base/pipelines/customer.yaml:23 -> pipelines/customer.yaml:23
+          main:pipelines/customer.yaml:23 -> pipelines/customer.yaml:23
 Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstream to review).
 ```
 
 Under each change are the places that introduced it, in the base and in the proposed version. For an inherited value that is the line in the `defaults` block, which can be in `dagfoundry.yaml`. `(not set)` means that no file of that version writes the field. An added or removed DAG or task has its place behind its name. A saved plan has no places.
+
+The base version of every file in the repository goes to a temporary folder, which is deleted afterwards. The report names these files as Git does, such as `main:pipelines/customer.yaml`. Your working tree and the Git index are not changed.
+
+- Git must have the commit. Many CI systems fetch only the newest one, so fetch the base first, for example with `git fetch --depth 1 origin main` and `--base-ref FETCH_HEAD`.
+- The comparison is with the revision as it is. If `main` has moved on since you created your branch, its new changes appear in reverse. To leave them out, give the commit that `git merge-base origin/main HEAD` prints.
+- Each path must exist in the base too. If you renamed or added the folder, use `--base`.
+
+`--base` takes files, folders or a saved plan instead, for a base that is not in Git or is at another path.
 
 Add `--format markdown` for a pull request comment or `--format json` for tools. A base that is missing or has errors stops the command with exit code 1.
 
@@ -167,8 +174,8 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | `dagfoundry init customer-platform` | Create a starter project with a pipeline and matching test |
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
 | `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
-| `dagfoundry plan --base ../base/pipelines pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
-| `dagfoundry plan --from dag-factory --base ../base/dags dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
+| `dagfoundry plan --base-ref main pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
+| `dagfoundry plan --from dag-factory --base-ref main dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
 | `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |
 
 These are planned.

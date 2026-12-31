@@ -38,21 +38,20 @@ A mistake in the `default` block or in a defaults file is reported once, at the 
 
 ## Review a change
 
-One line in a shared default can change many DAGs. `plan` compares two versions of the repository after the defaults are applied, and shows every DAG that changes. `--base` takes files or folders, so check out the old version in another folder first.
+One line in a shared default can change many DAGs. `plan` compares two versions of the repository after the defaults are applied, and shows every DAG that changes. `--base-ref` takes a Git branch, tag or commit, and reads the same paths from it. [Review the resolved configuration](authoring.md#review-the-resolved-configuration) has the details.
 
 ```console
-$ git worktree add ../base main
-$ dagfoundry plan --from dag-factory --base ../base/dags dags
+$ dagfoundry plan --from dag-factory --base-ref main dags
 ~ DAG data_science (modified)
     ~ task transform
         bash_command: "echo transform" -> "echo transform --v2"
-          ../base/dags/etl.yml:14 -> dags/etl.yml:14
+          main:dags/etl.yml:14 -> dags/etl.yml:14
     downstream tasks to review:
       * load (upstream changed: transform)
 ~ DAG machine_learning (modified)
     ~ task transform
         bash_command: "echo transform" -> "echo transform --v2"
-          ../base/dags/etl.yml:14 -> dags/etl.yml:14
+          main:dags/etl.yml:14 -> dags/etl.yml:14
     downstream tasks to review:
       * load (upstream changed: transform)
 Plan: 0 added, 2 modified, 0 removed, 0 unchanged (2 changed task(s), 2 downstream to review).
@@ -77,7 +76,7 @@ dag-factory looks for `defaults.yml` or `defaults.yaml` in the folder of a file 
 $ dagfoundry validate --from dag-factory dags/sales --defaults-folder dags
 ```
 
-`plan` needs the folder of each version: `--defaults-folder` for the proposed one and `--base-defaults-folder` for the base.
+With `plan --base-ref`, `--defaults-folder` counts for both versions. With `plan --base`, name the folder of each version: `--defaults-folder` for the proposed one and `--base-defaults-folder` for the base.
 
 If you give only a file, the reader looks for defaults next to it.
 

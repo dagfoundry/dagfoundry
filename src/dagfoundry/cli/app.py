@@ -13,11 +13,13 @@ from dagfoundry.cli.exit_codes import ExitCode
 from dagfoundry.cli.starter import STARTER_FILES
 from dagfoundry.compiler.compiler import Compilation, compile_pipelines
 from dagfoundry.compiler.diff import (
+    PlanComparison,
     compare_paths,
     render_diff_json,
     render_diff_markdown,
     render_diff_text,
 )
+from dagfoundry.compiler.revision import read_revision
 from dagfoundry.core.diagnostics import render_json, render_text
 from dagfoundry.exporters.python import ExportError, export_pipelines
 from dagfoundry.migration.dagfactory import DagFactoryReading, read_dag_factory
@@ -197,13 +199,19 @@ def plan(
         typer.Argument(help="Proposed pipeline files, folders, or canonical plan JSON files."),
     ],
     base: Annotated[
-        list[Path],
+        list[Path] | None,
         typer.Option(
             "--base",
             "-b",
             help="Base pipeline files, folders, or canonical plan JSON files to compare against.",
         ),
-    ],
+    ] = None,
+    base_ref: Annotated[
+        str | None,
+        typer.Option(
+            help="Instead of --base: a Git branch, tag or commit to read the same paths from.",
+        ),
+    ] = None,
     output_format: Annotated[
         PlanFormat,
         typer.Option("--format", help="Text for terminal, JSON for tools, or Markdown for PRs."),
@@ -223,16 +231,34 @@ def plan(
     """Compare two pipeline revisions and report direct changes and downstream impact."""
     check_defaults_folder("--defaults-folder", defaults_folder, source_format)
     check_defaults_folder("--base-defaults-folder", base_defaults_folder, source_format)
-    if (defaults_folder is None) != (base_defaults_folder is None):
+    if bool(base) == (base_ref is not None):
+        raise typer.BadParameter("Give one of the two.", param_hint="--base and --base-ref")
+    if base_ref is not None and base_defaults_folder is not None:
+        raise typer.BadParameter(
+            "With --base-ref, --defaults-folder is for both revisions.",
+            param_hint="--base-defaults-folder",
+        )
+    if base_ref is None and (defaults_folder is None) != (base_defaults_folder is None):
         raise typer.BadParameter(
             "Give the folder of both revisions, or of neither.",
             param_hint="--defaults-folder and --base-defaults-folder",
         )
-    try:
+
+    def compare(base_paths: list[Path], base_defaults: Path | None) -> PlanComparison:
         if source_format is SourceFormat.DAG_FACTORY:
-            comparison = compare_dag_factory(base, proposed, base_defaults_folder, defaults_folder)
+            return compare_dag_factory(base_paths, proposed, base_defaults, defaults_folder)
+        return compare_paths(base_paths, proposed)
+
+    try:
+        if base_ref is None:
+            comparison = compare(base or [], base_defaults_folder)
         else:
-            comparison = compare_paths(base, proposed)
+            with read_revision(base_ref, proposed) as revision:
+                comparison = compare(
+                    [revision.existing_path_of(path) for path in proposed],
+                    None if defaults_folder is None else revision.path_of(defaults_folder),
+                )
+                comparison = revision.label(comparison)
     except (OSError, ValueError) as error:
         typer.echo(f"Plan failed: {error}", err=True)
         raise typer.Exit(ExitCode.INPUT_ERRORS) from None
