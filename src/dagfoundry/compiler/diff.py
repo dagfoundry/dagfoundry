@@ -6,13 +6,20 @@ import hashlib
 import json
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, TypeAlias, TypeVar
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import PIPELINE_DEFAULTS, PLAN_VERSION, render_plan
+from dagfoundry.compiler.risk import (
+    ChangeClass,
+    classify_setting,
+    count_classes,
+    find_renames,
+    find_task_renames,
+)
 from dagfoundry.core.diagnostics import Diagnostic, LogicalPath, Severity, SourceLocation
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
@@ -42,10 +49,12 @@ class FieldChange:
     after: Any
     before_sources: tuple[SourceLocation, ...] = ()
     after_sources: tuple[SourceLocation, ...] = ()
+    change_class: ChangeClass = ChangeClass.OTHER
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "field": self.field,
+            "class": self.change_class,
             "before": self.before,
             "after": self.after,
             "before_sources": [_source_to_dict(place) for place in self.before_sources],
@@ -73,7 +82,8 @@ class DownstreamReview:
 class DagDiff:
     """All direct and downstream changes within one modified DAG.
 
-    `sources` says where the added tasks are, and where the removed ones were.
+    `sources` says where the added tasks are, and where the removed ones were. A renamed task is
+    in both lists, because Airflow sees it so, and `renamed_tasks` gives its new ID by its old one.
     """
 
     dag_id: str
@@ -83,6 +93,7 @@ class DagDiff:
     modified_tasks: tuple[TaskChange, ...]
     downstream_review: tuple[DownstreamReview, ...]
     sources: Mapping[str, SourceLocation] = field(default_factory=dict)
+    renamed_tasks: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def has_changes(self) -> bool:
@@ -90,12 +101,22 @@ class DagDiff:
             self.pipeline_changes or self.added_tasks or self.removed_tasks or self.modified_tasks
         )
 
+    @property
+    def task_classes(self) -> dict[str, ChangeClass]:
+        """The class of each added and removed task."""
+        return _classes_of(
+            (self.added_tasks, ChangeClass.ADDED_TASK),
+            (self.removed_tasks, ChangeClass.REMOVED_TASK),
+            (_both_ids(self.renamed_tasks), ChangeClass.RENAMED_TASK),
+        )
+
 
 @dataclass(frozen=True)
 class PlanDiff:
     """Complete change-impact comparison between a base and proposed revision.
 
-    `sources` says where the added DAGs are, and where the removed ones were.
+    `sources` says where the added DAGs are, and where the removed ones were. A renamed DAG is in
+    both lists, because Airflow sees it so, and `renamed_dags` gives its new ID by its old one.
     """
 
     added_dags: tuple[str, ...]
@@ -103,10 +124,36 @@ class PlanDiff:
     modified_dags: tuple[DagDiff, ...]
     unchanged_dags: tuple[str, ...]
     sources: Mapping[str, SourceLocation] = field(default_factory=dict)
+    renamed_dags: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def has_changes(self) -> bool:
         return bool(self.added_dags or self.removed_dags or self.modified_dags)
+
+    @property
+    def dag_classes(self) -> dict[str, ChangeClass]:
+        """The class of each added and removed DAG."""
+        return _classes_of(
+            (self.added_dags, ChangeClass.ADDED_DAG),
+            (self.removed_dags, ChangeClass.REMOVED_DAG),
+            (_both_ids(self.renamed_dags), ChangeClass.RENAMED_DAG),
+        )
+
+    @property
+    def class_counts(self) -> dict[ChangeClass, int]:
+        """How many changes there are of each class. A rename counts once."""
+
+        def classes() -> Iterator[ChangeClass]:
+            new_ids = set(self.renamed_dags.values())
+            yield from (item for name, item in self.dag_classes.items() if name not in new_ids)
+            for dag in self.modified_dags:
+                new_ids = set(dag.renamed_tasks.values())
+                yield from (item for name, item in dag.task_classes.items() if name not in new_ids)
+                yield from (change.change_class for change in dag.pipeline_changes)
+                for task in dag.modified_tasks:
+                    yield from (change.change_class for change in task.changes)
+
+        return count_classes(classes())
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-serializable dictionary."""
@@ -123,9 +170,12 @@ class PlanDiff:
                 "downstream_review_tasks": sum(
                     len(d.downstream_review) for d in self.modified_dags
                 ),
+                "classes": dict(self.class_counts),
             },
             "added_dags": list(self.added_dags),
             "removed_dags": list(self.removed_dags),
+            "renamed_dags": dict(self.renamed_dags),
+            "dag_classes": self.dag_classes,
             "dag_sources": _sources_to_dict(self.sources),
             "modified_dags": [
                 {
@@ -133,6 +183,8 @@ class PlanDiff:
                     "pipeline_changes": [c.to_dict() for c in d.pipeline_changes],
                     "added_tasks": list(d.added_tasks),
                     "removed_tasks": list(d.removed_tasks),
+                    "renamed_tasks": dict(d.renamed_tasks),
+                    "task_classes": d.task_classes,
                     "task_sources": _sources_to_dict(d.sources),
                     "modified_tasks": [
                         {"task_id": t.task_id, "changes": [c.to_dict() for c in t.changes]}
@@ -147,6 +199,16 @@ class PlanDiff:
             ],
             "unchanged_dags": list(self.unchanged_dags),
         }
+
+
+def _classes_of(*groups: tuple[Iterable[str], ChangeClass]) -> dict[str, ChangeClass]:
+    """Give each ID the class of the last group that has it."""
+    found = {name: item for names, item in groups for name in names}
+    return {name: found[name] for name in sorted(found)}
+
+
+def _both_ids(renames: Mapping[str, str]) -> tuple[str, ...]:
+    return (*renames.keys(), *renames.values())
 
 
 def _source_to_dict(place: SourceLocation) -> dict[str, Any]:
@@ -197,7 +259,34 @@ def diff_plan_documents(
     proposed_dags: Mapping[str, dict[str, Any]],
 ) -> PlanDiff:
     """Compute a PlanDiff between two `{dag_id: normalized_pipeline_dict}` mappings."""
-    return diff_dags(base_dags, proposed_dags, _diff_single_dag, lambda dag: _find(dag, None, ()))
+    return diff_dags(
+        base_dags, proposed_dags, _diff_single_dag, lambda dag: _find(dag, None, ()), _dag_content
+    )
+
+
+def _dag_content(dag: Mapping[str, Any]) -> str:
+    """Return everything in a DAG except its ID, to find it again under another one."""
+    return _fmt({name: dag[name] for name in dag if name != "dag_id" and name[0] != "_"})
+
+
+def _task_content(task: Mapping[str, Any], renames: Mapping[str, str]) -> str:
+    """Return everything in a task except its ID, with some of the tasks it needs renamed."""
+
+    def follow(value: Any) -> Any:
+        if isinstance(value, list):
+            return [follow(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if value.keys() == {"$output_ref"}:
+            reference = value["$output_ref"]
+            producer = renames.get(reference["from"], reference["from"])
+            return {"$output_ref": {**reference, "from": producer}}
+        return {name: follow(item) for name, item in value.items()}
+
+    content = {name: follow(value) for name, value in task.items() if name != "task_id"}
+    needed = task.get("dependencies", ())
+    content["dependencies"] = sorted(renames.get(name, name) for name in needed)
+    return _fmt(content)
 
 
 def diff_dags(
@@ -205,8 +294,12 @@ def diff_dags(
     proposed_dags: Mapping[str, _DagT],
     diff_dag: Callable[[str, _DagT, _DagT], DagDiff],
     locate: Callable[[_DagT], SourceLocation | None],
+    content: Callable[[_DagT], str],
 ) -> PlanDiff:
-    """Compute a PlanDiff, given how to compare one DAG and how to find where it is written."""
+    """Compute a PlanDiff, given how to compare one DAG and how to find where it is written.
+
+    `content` returns everything in a DAG except its ID.
+    """
     base_ids = set(base_dags)
     proposed_ids = set(proposed_dags)
 
@@ -233,6 +326,10 @@ def diff_dags(
                 **{dag_id: locate(proposed_dags[dag_id]) for dag_id in added},
                 **{dag_id: locate(base_dags[dag_id]) for dag_id in removed},
             }
+        ),
+        renamed_dags=find_renames(
+            {dag_id: content(base_dags[dag_id]) for dag_id in removed},
+            {dag_id: content(proposed_dags[dag_id]) for dag_id in added},
         ),
     )
 
@@ -456,7 +553,9 @@ def _diff_single_dag(
         before = base.get(field_name, default)
         after = proposed.get(field_name, default)
         if not strict_equal(before, after):
-            pipeline_changes.append(_change(base, proposed, None, (field_name,), before, after))
+            change = _change(base, proposed, None, (field_name,), before, after)
+            found = classify_setting(field_name, before, after)
+            pipeline_changes.append(replace(change, change_class=found))
     pipeline_changes.extend(_param_changes(base, proposed))
     runtime_changes = _runtime_changes(base, proposed)
     pipeline_changes.extend(runtime_changes)
@@ -479,7 +578,9 @@ def _diff_single_dag(
             before = b_task.get(field_name)
             after = p_task.get(field_name)
             if not strict_equal(before, after):
-                changes.append(_change(base, proposed, task_id, (field_name,), before, after))
+                change = _change(base, proposed, task_id, (field_name,), before, after)
+                found = _classify_task_field(field_name, b_task, p_task)
+                changes.append(replace(change, change_class=found))
         changes.extend(_file_changes(base, proposed, b_task, p_task))
         # Every container task runs with the container settings, so a change there changes it.
         if _reference(p_task) in proposed_container_ops:
@@ -497,7 +598,27 @@ def _diff_single_dag(
         },
         base_tasks.keys(),
         {task_id: task.get("dependencies", ()) for task_id, task in proposed_tasks.items()},
+        find_task_renames(base_tasks, proposed_tasks, _task_content),
     )
+
+
+def _classify_task_field(
+    name: str, base: Mapping[str, Any], proposed: Mapping[str, Any]
+) -> ChangeClass:
+    if name == "operation":
+        return ChangeClass.CHANGED_OPERATOR
+    if name in ("parameters", "class_path"):
+        # Another way to write the same class is not another class.
+        is_same = _operator_class(base) == _operator_class(proposed)
+        return ChangeClass.OTHER if is_same else ChangeClass.CHANGED_OPERATOR
+    return classify_setting(name, base.get(name), proposed.get(name))
+
+
+def _operator_class(task: Mapping[str, Any]) -> object:
+    """Return the class that a task names, or None for an operation that chooses its own."""
+    if task.get("operation") != AIRFLOW_OPERATOR.reference.partition("@")[0]:
+        return None
+    return task.get("class_path") or task["parameters"]["class"]
 
 
 def build_dag_diff(
@@ -507,6 +628,7 @@ def build_dag_diff(
     sources: Mapping[str, SourceLocation | None],
     base_tasks: Collection[str],
     dependencies: Mapping[str, Iterable[str]],
+    renamed_tasks: Mapping[str, str],
 ) -> DagDiff:
     """Add to the changes in a DAG the tasks that come and go, and the ones to review.
 
@@ -526,6 +648,7 @@ def build_dag_diff(
         modified_tasks=modified_tasks,
         downstream_review=downstream_review,
         sources=_places(sources),
+        renamed_tasks=renamed_tasks,
     )
 
 
@@ -684,25 +807,31 @@ def render_diff_text(diff: PlanDiff) -> str:
 
     lines: list[str] = []
     for dag_id in diff.added_dags:
-        lines.append(f"+ DAG {dag_id} (added){_at(diff.sources, dag_id)}")
+        what = _renamed_from(diff.renamed_dags, dag_id) or "added"
+        lines.append(f"+ DAG {dag_id} ({what}){_at(diff.sources, dag_id)}")
     for dag_id in diff.removed_dags:
-        lines.append(f"- DAG {dag_id} (removed){_at(diff.sources, dag_id)}")
+        what = _renamed_to(diff.renamed_dags, dag_id) or "removed"
+        lines.append(f"- DAG {dag_id} ({what}){_at(diff.sources, dag_id)}")
     for dag in diff.modified_dags:
         lines.append(f"~ DAG {dag.dag_id} (modified)")
         for change in dag.pipeline_changes:
             lines.append(
                 f"    pipeline.{change.field}: {_fmt(change.before)} -> {_fmt(change.after)}"
+                f"{_risk_of(change)}"
             )
             lines.extend(f"      {places}" for places in _sources_of(change, "->"))
         for task_id in dag.added_tasks:
-            lines.append(f"    + task {task_id}{_at(dag.sources, task_id)}")
+            what = _in_brackets(_renamed_from(dag.renamed_tasks, task_id))
+            lines.append(f"    + task {task_id}{what}{_at(dag.sources, task_id)}")
         for task_id in dag.removed_tasks:
-            lines.append(f"    - task {task_id}{_at(dag.sources, task_id)}")
+            what = _in_brackets(_renamed_to(dag.renamed_tasks, task_id))
+            lines.append(f"    - task {task_id}{what}{_at(dag.sources, task_id)}")
         for task in dag.modified_tasks:
             lines.append(f"    ~ task {task.task_id}")
             for change in task.changes:
                 lines.append(
                     f"        {change.field}: {_fmt(change.before)} -> {_fmt(change.after)}"
+                    f"{_risk_of(change)}"
                 )
                 lines.extend(f"          {places}" for places in _sources_of(change, "->"))
         if dag.downstream_review:
@@ -718,6 +847,8 @@ def render_diff_text(diff: PlanDiff) -> str:
         f"({summary['changed_tasks']} changed task(s), "
         f"{summary['downstream_review_tasks']} downstream to review)."
     )
+    if risks := _risks(diff):
+        lines.append(f"Risks: {risks}.")
     return "\n".join(lines) + "\n"
 
 
@@ -741,15 +872,20 @@ def render_diff_markdown(diff: PlanDiff) -> str:
         lines.extend(["", "No behavioral changes detected."])
         return "\n".join(lines) + "\n"
 
+    if risks := _risks(diff, "`"):
+        lines.extend(["", f"**Risks:** {risks}"])
+
     if diff.added_dags:
         lines.extend(["", "### Added DAGs", ""])
-        lines.extend(f"- `{dag_id}`{_at(diff.sources, dag_id, '`')}" for dag_id in diff.added_dags)
+        for dag_id in diff.added_dags:
+            what = _in_brackets(_renamed_from(diff.renamed_dags, dag_id, "`"))
+            lines.append(f"- `{dag_id}`{what}{_at(diff.sources, dag_id, '`')}")
 
     if diff.removed_dags:
         lines.extend(["", "### Removed DAGs", ""])
-        lines.extend(
-            f"- `{dag_id}`{_at(diff.sources, dag_id, '`')}" for dag_id in diff.removed_dags
-        )
+        for dag_id in diff.removed_dags:
+            what = _in_brackets(_renamed_to(diff.renamed_dags, dag_id, "`"))
+            lines.append(f"- `{dag_id}`{what}{_at(diff.sources, dag_id, '`')}")
 
     for dag in diff.modified_dags:
         lines.extend(["", f"### Modified DAG: `{dag.dag_id}`"])
@@ -758,21 +894,26 @@ def render_diff_markdown(diff: PlanDiff) -> str:
             for change in dag.pipeline_changes:
                 lines.append(
                     f"- `{change.field}`: `{_fmt(change.before)}` → `{_fmt(change.after)}`"
+                    f"{_risk_of(change, '**')}"
                 )
                 lines.extend(f"  - Source: {places}" for places in _sources_of(change, "→", "`"))
         if dag.added_tasks or dag.removed_tasks or dag.modified_tasks:
             lines.extend(["", "**Direct task changes**", ""])
-            for label, task_ids in (("Added", dag.added_tasks), ("Removed", dag.removed_tasks)):
-                lines.extend(
-                    f"- {label} task `{task_id}`{_at(dag.sources, task_id, '`')}"
-                    for task_id in task_ids
-                )
+            for label, task_ids, renamed in (
+                ("Added", dag.added_tasks, _renamed_from),
+                ("Removed", dag.removed_tasks, _renamed_to),
+            ):
+                for task_id in task_ids:
+                    what = _in_brackets(renamed(dag.renamed_tasks, task_id, "`"))
+                    place = _at(dag.sources, task_id, "`")
+                    lines.append(f"- {label} task `{task_id}`{what}{place}")
             for task in dag.modified_tasks:
                 changed_fields = ", ".join(f"`{c.field}`" for c in task.changes)
                 lines.append(f"- Modified task `{task.task_id}` ({changed_fields})")
                 for change in task.changes:
                     lines.append(
                         f"  - `{change.field}`: `{_fmt(change.before)}` → `{_fmt(change.after)}`"
+                        f"{_risk_of(change, '**')}"
                     )
                     lines.extend(
                         f"    - Source: {places}" for places in _sources_of(change, "→", "`")
@@ -784,6 +925,31 @@ def render_diff_markdown(diff: PlanDiff) -> str:
                 lines.append(f"- `{item.task_id}` (upstream changed: {origins})")
 
     return "\n".join(lines) + "\n"
+
+
+def _risks(diff: PlanDiff, quote: str = "") -> str:
+    """Count the risky changes by class, such as `fewer-retries (2), removed-dag (1)`."""
+    counts = diff.class_counts.items()
+    return ", ".join(f"{quote}{item}{quote} ({count})" for item, count in counts if item.is_risk)
+
+
+def _risk_of(change: FieldChange, quote: str = "") -> str:
+    """Return the class of a change to put behind it, if the class is a risk."""
+    item = change.change_class
+    return f"  {quote}[{item}]{quote}" if item.is_risk else ""
+
+
+def _renamed_from(renames: Mapping[str, str], name: str, quote: str = "") -> str:
+    old = next((old for old, new in renames.items() if new == name), None)
+    return "" if old is None else f"renamed from {quote}{old}{quote}"
+
+
+def _renamed_to(renames: Mapping[str, str], name: str, quote: str = "") -> str:
+    return f"renamed to {quote}{renames[name]}{quote}" if name in renames else ""
+
+
+def _in_brackets(text: str) -> str:
+    return f" ({text})" if text else ""
 
 
 def _at(sources: Mapping[str, SourceLocation], name: str, quote: str = "") -> str:
