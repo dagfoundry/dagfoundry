@@ -265,7 +265,35 @@ The longest is 36500 days. A number without a unit is an error. `60m`, `1h` and 
 
 ### Pass an output to another task
 
-The inputs of a container operation take the output of an earlier task. This also makes the task wait for that one, so it needs no `needs` entry.
+A task can take the output of an earlier task. This also makes the task wait for that one, so it needs no `needs` entry.
+
+Under `arguments` of `python.call@1` and `airflow.operator@1`, any value can be an output. It can also be inside a list or a mapping.
+
+```yaml
+tasks:
+  extract:
+    uses: python.call@1
+    with: {callable: extract_orders}
+
+  load:
+    uses: python.call@1
+    with:
+      callable: load_orders
+      arguments:
+        result: {from: extract}
+        rows: {from: extract, output: rows}
+```
+
+- `{from: extract}` is everything that the task returns.
+- `{from: extract, output: rows}` is one named output. A Python callable must then return a mapping, and `rows` is a key of it. For another operator it is the key of an XCom that the operator writes.
+- `python.call@1`, `airflow.operator@1` and container operations have outputs. The other built-in operations have none.
+- A mapping with only `from`, or only `from` and `output`, is always a reference. With any other key, such as `{from: a, to: b}`, it is ordinary data.
+- A text such as `extract.output` is only a text.
+- The value keeps its type. An operator that takes only text, such as `env` of the `BashOperator`, needs a task that returns text.
+
+Offline checks find an unknown task. They cannot know the keys that a callable returns. Airflow does not report a wrong name there either, and the task receives null. Airflow keeps outputs as XComs, which suit small values. Pass the name of a table or a file for large data.
+
+The inputs of a container operation take only outputs, and always by name.
 
 ```yaml
 tasks:
@@ -280,7 +308,7 @@ tasks:
       records: {from: extract, output: records}
 ```
 
-The operations and their inputs come from the files listed under [`catalogs`](#project-file). Built-in operations such as `shell.run@1` have no inputs, so a reference there is an error.
+The operations and their inputs come from the files listed under [`catalogs`](#project-file). A reference anywhere else, such as in the `command` of `shell.run@1`, is an error.
 
 A task cannot need itself, and tasks cannot need each other in a loop.
 

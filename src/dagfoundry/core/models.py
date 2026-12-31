@@ -4,7 +4,7 @@ The model says what a pipeline does. Two files that mean the same have equal mod
 their layout, comments and order of fields. The source map says where each field was written.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TypeAlias
@@ -14,10 +14,13 @@ from dagfoundry.core.diagnostics import LogicalPath, SourceLocation
 
 @dataclass(frozen=True)
 class OutputRef:
-    """A typed reference to a named output port of an upstream task."""
+    """A reference to an output of an upstream task, which has its value only in a run.
+
+    Without a name it is the whole value that the task returns.
+    """
 
     producer: str
-    output: str
+    output: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,16 @@ class PipelineSpec:
     params: tuple[ParamSpec, ...] = ()
 
     @property
+    def tasks_with_named_outputs(self) -> frozenset[str]:
+        """The IDs of the tasks that another task takes an output from by its name."""
+        return frozenset(
+            ref.producer
+            for task in self.tasks
+            for ref in find_output_refs(task.parameters)
+            if ref.output is not None
+        )
+
+    @property
     def doc_text(self) -> str | None:
         """The notes as Airflow must get them.
 
@@ -177,6 +190,18 @@ def freeze_value(value: object) -> Value:
     if value is None or isinstance(value, str | int | float):
         return value
     raise TypeError(f"A model cannot hold a value of type {type(value).__name__}.")
+
+
+def find_output_refs(value: Value) -> Iterator[OutputRef]:
+    """Find every reference in a value, at any depth."""
+    if isinstance(value, OutputRef):
+        yield value
+    elif isinstance(value, ObjectValue):
+        for _, item in value.fields:
+            yield from find_output_refs(item)
+    elif isinstance(value, tuple):
+        for item in value:
+            yield from find_output_refs(item)
 
 
 def thaw_value(value: Value) -> object:

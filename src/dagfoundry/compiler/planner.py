@@ -40,7 +40,8 @@ def render_plan(pipelines: Iterable[PipelineSpec]) -> str:
 
 def _to_json(value: object) -> object:
     if isinstance(value, OutputRef):
-        return {"$output_ref": {"from": value.producer, "output": value.output}}
+        name = {} if value.output is None else {"output": value.output}
+        return {"$output_ref": {"from": value.producer, **name}}
     if isinstance(value, ScheduleSpec):
         return {"uses": value.uses, "with": dict(value.parameters.fields)}
     if isinstance(value, ObjectValue):

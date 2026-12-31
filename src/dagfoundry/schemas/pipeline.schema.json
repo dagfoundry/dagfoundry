@@ -842,7 +842,7 @@
                   },
                   "arguments": {
                     "type": "object",
-                    "description": "The arguments to pass, by name."
+                    "description": "The arguments to pass, by name. A value can be the output of another task, such as {from: extract}."
                   }
                 },
                 "additionalProperties": false,
@@ -905,7 +905,7 @@
                         ]
                       }
                     },
-                    "description": "The arguments of the constructor of the class, by name."
+                    "description": "The arguments of the constructor of the class, by name. A value can be the output of another task, such as {from: extract}."
                   }
                 },
                 "additionalProperties": false,

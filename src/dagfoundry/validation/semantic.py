@@ -26,11 +26,16 @@ from dagfoundry.registry.operations import (
     ReferenceProblemKind,
     check_parameters,
     find_operation,
+    find_output_references,
     is_class_path,
+    is_output_reference,
 )
 from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
 
+# For messages: where an output can come from, and where it can go.
+_RETURNS_VALUE = '"python.call@1", "airflow.operator@1" or a container operation'
+_ACCEPTS_OUTPUTS = '"arguments" of "python.call@1" or "airflow.operator@1"'
 _TASK_FIELDS = frozenset(field_names(TaskSettings)) - {"with"}
 # What other tools call the task field "retries".
 _RETRIES_NAMES = frozenset({"max_retries", "num_retries", "retry", "retry_count", "retry_limit"})
@@ -197,6 +202,7 @@ def _check_parameters(
             )
         )
 
+    parameters = operation.parameters
     port_names = {port.name for port in operation.input_ports}
     if port_names:
         for port in operation.input_ports:
@@ -205,14 +211,21 @@ def _check_parameters(
     else:
         argument_values = dict(values)
 
-    output_references = tuple(_output_references(argument_values))
-    for path in output_references:
+    accepted = dict(find_output_references(operation, argument_values))
+    for path, reference in accepted.items():
+        _check_output_reference(reference, path, resolved_tasks, find_task, report)
+    refused = tuple(_refused_references(operation, argument_values, accepted))
+    for path in refused:
+        in_arguments = any(item.accepts_outputs and path == (item.name,) for item in parameters)
         report(
             "DF306",
             path,
-            "Passing an output from one task to another is not supported yet.",
-            "Write it to a shared table or file, and read it from there.",
+            f'"{operation.reference}" does not take an output here.',
+            "Give the argument a name, such as records: {from: extract}."
+            if in_arguments
+            else f"Pass it under {_ACCEPTS_OUTPUTS}, or use a shared table or file.",
         )
+    output_references = (*accepted, *refused)
 
     if operation.arguments_schema is not None:
         raw_problems = validate_arguments_against_schema(
@@ -330,6 +343,57 @@ def _check_single_port_ref(
             f'Expected a "{port.port_type}" output, found "{out_port.port_type}".',
             f'Connect a task whose output has type "{port.port_type}".',
         )
+
+
+def _check_output_reference(
+    reference: Mapping[str, object],
+    path: LogicalPath,
+    resolved_tasks: Mapping[str, Operation],
+    find_task: Callable[[str], str | None],
+    report: Callable[[str, LogicalPath, str, str | None], None],
+) -> None:
+    """Check a reference to an output in the arguments of a built-in operation."""
+    for name in reference:
+        if not isinstance(reference[name], str) or not reference[name]:
+            message = f"Expected {'a task' if name == 'from' else 'the name of an output'}."
+            suggestion = "Write {from: <task>} or {from: <task>, output: <name>}."
+            report("DF303", (*path, name), message, suggestion)
+            return
+    task, output = str(reference["from"]), reference.get("output")
+    # check_dependencies reports an unknown task, and a group, as DF101.
+    producer = resolved_tasks.get(find_task(task) or "")
+    if producer is None or producer.returns_value:
+        return
+    names = [port.name for port in producer.output_ports]
+    if not names:
+        report(
+            "DF306",
+            (*path, "from"),
+            f'Task "{task}" has no output, because it uses "{producer.reference}".',
+            f"Take one from {_RETURNS_VALUE}, or use a shared table or file.",
+        )
+    elif output is None:
+        message = f'Task "{task}" has named outputs, and the reference names none.'
+        report("DF303", path, message, f'Add "output". {_use(names)}')
+    elif output not in names:
+        message = f'Task "{task}" has no output "{output}".'
+        report("DF303", (*path, "output"), message, _use(names))
+
+
+def _refused_references(
+    operation: Operation, values: Mapping[str, object], accepted: Collection[LogicalPath]
+) -> Iterator[LogicalPath]:
+    """Find each reference to an output in a place that does not take one."""
+    if operation.kind == "container":
+        # `from` can be a field of its own in the arguments schema.
+        yield from _output_references(values)
+        return
+    for name, value in values.items():
+        if is_output_reference(value):
+            yield (name,)
+        else:
+            nested = ((name, *path) for path in _output_references(value))
+            yield from (path for path in nested if path not in accepted)
 
 
 def _check_bindings(

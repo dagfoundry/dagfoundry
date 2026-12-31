@@ -21,7 +21,7 @@ from dagfoundry.core.groups import (
     resolve_groups,
 )
 from dagfoundry.core.wording import closest, did_you_mean
-from dagfoundry.registry.operations import Operation, find_operation
+from dagfoundry.registry.operations import Operation, find_operation, find_output_references
 from dagfoundry.validation.schema import CheckedFile, UsableGroup, UsableTask
 
 # With more tasks than this, a list of them is too long to help.
@@ -33,7 +33,7 @@ class _Written:
     """Where a file says that a task or a group needs something."""
 
     location: SourceLocation
-    # The `needs` of the task or the group.
+    # The `needs` of the task or the group, or the name in a reference to an output.
     path: LogicalPath
 
 
@@ -42,7 +42,7 @@ def check_dependencies(
     collector: DiagnosticCollector,
     catalog: Collection[Operation] = (),
 ) -> None:
-    """Report each unknown name in `needs` or port refs, and one cycle per loop."""
+    """Report each unknown name in `needs` or in a reference to an output, and one cycle per loop."""
     known = {*file.tasks, *file.groups}
     # Where each task or group names each thing it needs.
     entries: dict[str, dict[str, _Written]] = {}
@@ -63,7 +63,6 @@ def check_dependencies(
     def add(owner: str, written: str, path: LogicalPath, location: SourceLocation) -> None:
         """Note one dependency, or report why it cannot be one."""
         needed = find_name(written, owner, known)
-        place = file.groups[owner].path if owner in file.groups else file.tasks[owner].path
         if needed is None:
             # Nothing can need itself, so its own ID is never the right correction.
             others = sorted(_names_from(owner, known))
@@ -80,7 +79,8 @@ def check_dependencies(
             message = f'"{written}" is a group, and only a task has an output.'
             report("DF101", path, message, "Name one of its tasks.")
         else:
-            entries[owner].setdefault(needed, _Written(location, (*place, "needs")))
+            field = path[:-1] if path[-2] == "needs" else path
+            entries[owner].setdefault(needed, _Written(location, field))
 
     owners: list[tuple[str, UsableTask | UsableGroup]] = [
         *file.tasks.items(),
@@ -93,7 +93,7 @@ def check_dependencies(
             path: LogicalPath = (*entry.path, "needs", index)
             add(owner, needed, path, file.source.locate(path))
         if isinstance(entry, UsableTask):
-            for producer, path in _port_producers(entry, catalog):
+            for producer, path in _producers(entry, catalog):
                 add(owner, producer, path, file.source.locate_value(path))
 
     edges = resolve_groups(entries, file.groups.keys())
@@ -164,15 +164,18 @@ def describe_cycle(
     )
 
 
-def _port_producers(
+def _producers(
     task: UsableTask, catalog: Collection[Operation]
 ) -> Iterator[tuple[str, LogicalPath]]:
-    """Yield `(producer, path)` for every `{from, output}` reference in a declared input port."""
+    """Yield the task and the path of every reference to an output, where one is accepted."""
     if not catalog or task.uses is None or task.parameters is None:
         return
     operation = find_operation(task.uses, catalog)
-    if not isinstance(operation, Operation) or not operation.input_ports:
+    if not isinstance(operation, Operation):
         return
+    for place, reference in find_output_references(operation, task.parameters):
+        if isinstance(reference["from"], str):
+            yield reference["from"], (*task.path, "with", *place, "from")
     for port in operation.input_ports:
         if port.name not in task.parameters:
             continue

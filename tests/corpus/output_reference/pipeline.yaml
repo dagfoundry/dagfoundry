@@ -1,4 +1,4 @@
-# expect: DF306 11:18 tasks.load.with.arguments.records
+# expect: DF306 11:25 tasks.load.with.arguments.records.from
 version: 1
 pipeline: {name: output_reference, schedule: null, start_date: "2026-01-01"}
 tasks:

@@ -67,7 +67,7 @@ tasks:
 
 Here `needs` imposes order only. It does not copy rows into the shell process. If the SQL writes a shared table, the transform must explicitly read that table.
 
-For an operation that declares a named output, a typed value such as `{from: extract, output: records}` in a compatible input field binds data and implies a dependency. Validate that the producer declares that output and the consumer accepts its type. The compiler must never infer a data binding from an arbitrary string such as a query or file path.
+A typed value such as `{from: extract}` or `{from: extract, output: records}` in a field that accepts one binds data and implies a dependency. For an operation that declares named outputs, validate that the producer declares that output and the consumer accepts its type. The compiler must never infer a data binding from an arbitrary string such as a query or file path.
 
 - Retain both the ordering and data origins when two references imply the same edge. Emit one scheduling dependency.
 - Use stable qualified IDs for nested groups. Resolve group boundaries before checking for cycles. Report the cycle path and the source of each participating edge.
@@ -88,7 +88,7 @@ from typing import TypeAlias
 @dataclass(frozen=True)
 class OutputRef:
     producer: str
-    output: str
+    output: str | None = None
 
 
 @dataclass(frozen=True)

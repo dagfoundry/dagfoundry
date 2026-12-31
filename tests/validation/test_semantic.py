@@ -26,7 +26,6 @@ PIPELINE = 'version: 1\npipeline: {name: a, schedule: null, start_date: "2026-01
 EVERY_OPERATION = (
     'Use "empty.run@1", "shell.run@1", "sql.execute@1", "python.call@1" or "airflow.operator@1".'
 )
-NOT_SUPPORTED = "Passing an output from one task to another is not supported yet."
 TABLE_COPIES = (Operation("table.copy", 1), Operation("table.copy", 2), Operation("table.drop", 1))
 
 
@@ -360,18 +359,19 @@ def test_an_unregistered_callable_is_reported(
         (task("shell.run@1", "comand: {output: b, from: a}"), ("comand",)),
         (task("shell.run@1", "command: echo", "rows: {from: a, output: b}"), ("rows",)),
         (task("python.call@1", "callable: {from: a, output: b}"), ("callable",)),
-        # These would otherwise be passed on as plain data.
+        (task("shell.run@1", "command: {from: a}"), ("command",)),
+        # An argument needs a name.
         (call("{from: a, output: b}"), ("arguments",)),
-        (call("{x: [1, {from: a, output: b}]}"), ("arguments", "x", 1)),
         # What is inside the reference is not checked either.
-        (call("{x: {from: 2026-01-01, output: {from: a, output: b}}}"), ("arguments", "x")),
+        (task("shell.run@1", "command: {from: 2026-01-01, output: {from: a}}"), ("command",)),
     ],
 )
-def test_an_output_reference_is_only_reported_as_not_supported(
+def test_an_output_reference_has_one_problem_where_none_is_accepted(
     tmp_path: Path, content: str, path: tuple[str | int, ...]
 ) -> None:
     (diagnostic,) = check(tmp_path, content)
-    assert (diagnostic.code, diagnostic.message) == ("DF306", NOT_SUPPORTED)
+    assert diagnostic.code == "DF306"
+    assert diagnostic.message.endswith('@1" does not take an output here.')
     assert diagnostic.path == ("tasks", "t", "with", *path)
     # The reference itself, and not the parameter that holds it.
     lines = content.splitlines()

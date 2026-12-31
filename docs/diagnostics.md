@@ -37,7 +37,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF303 | Invalid parameter value | `command: 42` | Use a value of the type that the [operation](operations.md#parameters) expects |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
 | DF305 | Unregistered callable | `callable: clean_ordrs` when the project registered `clean_orders` | Correct the name, or [register](operations.md#register-a-python-callable) the callable |
-| DF306 | Unsupported output reference | `{from: extract, output: records}` where the operation has no such [input](schema.md#pass-an-output-to-another-task) | Have the first task write to a shared table or file, and read it in the second |
+| DF306 | Unsupported output reference | `command: {from: extract}`, or `{from: start}` when `start` uses `empty.run@1` | Use an operation that [takes or has an output](schema.md#pass-an-output-to-another-task), or share a table or file |
 | DF307 | Unlisted operator class | `class: s3_cpy` when the project lists `s3_copy` | Correct the name, or [list](operations.md#limit-the-operator-classes) the class |
 | DF401 | Unsupported dag-factory construct | `expand` in a dag-factory file. This is a warning | Nothing, but the [reader](dag-factory.md#what-the-reader-does-not-check) does not check this part |
 | DF402 | Merge rule that depends on the version | `tasks` as a list in a DAG and in `default`. This is a warning | Compare the dag-factory version you run with the [rules](dag-factory.md#the-version-of-the-rules) |

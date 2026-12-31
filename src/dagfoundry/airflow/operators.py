@@ -2,7 +2,8 @@
 
 import inspect
 import os
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from operator import attrgetter
@@ -13,10 +14,10 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.providers.standard.operators.python import PythonOperator
-from airflow.sdk import DAG, BaseOperator, TaskGroup
+from airflow.sdk import DAG, BaseOperator, TaskGroup, XComArg
 
 from dagfoundry.airflow.docker import create_container_operator
-from dagfoundry.core.models import TaskSpec, thaw_value
+from dagfoundry.core.models import OutputRef, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, EMPTY, PYTHON_CALLABLE, SHELL, SQL
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
@@ -38,6 +39,8 @@ class AdapterInput:
     # The folder of the pipeline file.
     folder: Path
     classes: OperatorClasses
+    # Whether another task takes one of its outputs by name.
+    has_named_outputs: bool = False
 
 
 def _empty(task: AdapterInput) -> BaseOperator:
@@ -66,18 +69,59 @@ def _python_callable(task: AdapterInput) -> BaseOperator:
     arguments = task.parameters.get("arguments", {})
     function = _load_callable(task, name)
     _check_argument_names(task, name, function, arguments)
-    return PythonOperator(python_callable=function, op_kwargs=arguments, **task.common)
+    return PythonOperator(
+        python_callable=function,
+        op_kwargs=arguments,
+        # Airflow then keeps each value of the returned mapping under its own key as well.
+        multiple_outputs=task.has_named_outputs,
+        **task.common,
+    )
 
 
 def _airflow_operator(task: AdapterInput) -> BaseOperator:
     written = task.parameters["class"]
     operator_class = _load_operator_class(task, written)
+    arguments = task.parameters.get("arguments", {})
     try:
-        return operator_class(**task.parameters.get("arguments", {}), **task.common)
+        operator = operator_class(**arguments, **task.common)
     except Exception as error:  # The constructor of an operator can raise anything.
         raise DagBuildError(
             f'{task.label} cannot create the operator "{written}". {_describe(error)}'
         ) from error
+    _check_outputs_arrive(task, written, operator, arguments)
+    return operator
+
+
+def _check_outputs_arrive(
+    task: AdapterInput, written: str, operator: BaseOperator, arguments: Mapping[str, object]
+) -> None:
+    """Refuse an output in an argument that Airflow does not fill in before the task runs.
+
+    Airflow does so only in the template fields. The operator would get the reference itself.
+    """
+
+    def outputs_in(values: Iterable[object]) -> Counter[tuple[str, str]]:
+        return Counter(
+            (producer.task_id, key)
+            for value in values
+            for producer, key in XComArg.iter_xcom_references(value)
+        )
+
+    arriving = outputs_in(getattr(operator, name, None) for name in operator.template_fields)
+    if outputs_in(arguments.values()) <= arriving:
+        return
+    names = [
+        f'"{name}"'
+        for name, value in arguments.items()
+        if name not in operator.template_fields and outputs_in([value])
+    ]
+    # A class can also turn the value of a template field into a text, which Airflow fills in too.
+    if not names:
+        return
+    raise DagBuildError(
+        f'{task.label} passes an output to "{written}" in {", ".join(names)}, which the class '
+        f"does not list in its template fields."
+    )
 
 
 ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
@@ -100,6 +144,7 @@ def create_operator(
     container_runtime: Any = None,
     classes: OperatorClasses | None = None,
     groups: Mapping[str, TaskGroup] = {},
+    has_named_outputs: bool = False,
 ) -> BaseOperator:
     """Create the operator of a task and add it to the DAG, and to its group."""
     group, _, name = task.task_id.rpartition(".")
@@ -113,11 +158,15 @@ def create_operator(
         return ADAPTERS[key](
             AdapterInput(
                 label=label,
-                parameters={name: thaw_value(value) for name, value in task.parameters.fields},
+                parameters={
+                    name: _link_outputs(thaw_value(value), operators)
+                    for name, value in task.parameters.fields
+                },
                 common=common,
                 callables=callables,
                 folder=folder,
                 classes=classes or OperatorClasses(),
+                has_named_outputs=has_named_outputs,
             )
         )
     operation = operations.get(key)
@@ -137,6 +186,16 @@ def create_operator(
     raise DagBuildError(
         f'{label} uses "{task.operation}@{task.operation_version}", which has no Airflow adapter.'
     )
+
+
+def _link_outputs(value: object, operators: Mapping[str, Any]) -> object:
+    """Copy a value with the XCom of the operator in place of each reference to an output."""
+    if isinstance(value, OutputRef):
+        output: object = operators[value.producer].output
+        return output if value.output is None else operators[value.producer].output[value.output]
+    if isinstance(value, dict):
+        return {name: _link_outputs(item, operators) for name, item in value.items()}
+    return [_link_outputs(item, operators) for item in value] if isinstance(value, list) else value
 
 
 def _as_text(text: str, operator: type[BaseOperator]) -> str:
