@@ -141,6 +141,41 @@ Add `--format markdown` for a pull request comment or `--format json` for tools.
 
 For an environment variable under `container_runtime`, the report says that it changed and never shows the value. Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
 
+#### Refuse risky changes
+
+Every change has a class. `--fail-on` names a class that makes the command exit with 1, so that a CI job can require a look at it. Repeat the option for more classes. The report is written in any case.
+
+```console
+$ dagfoundry plan --base-ref main pipelines --fail-on removed-dag --fail-on fewer-retries
+~ DAG customer_pipeline (modified)
+    ~ task transform
+        retries: 3 -> 1  [fewer-retries]
+          main:pipelines/customer.yaml:25 -> pipelines/customer.yaml:25
+Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstream to review).
+Risks: fewer-retries (1).
+Changes that --fail-on refuses: fewer-retries (1).
+```
+
+The text and Markdown reports mark the risks. The JSON report has the class of every change, and counts them under `summary.classes`. The names do not change between versions.
+
+| Class | The change | Marked as a risk |
+| --- | --- | --- |
+| `removed-dag` | A DAG is gone | Yes |
+| `renamed-dag` | A DAG has another ID and is otherwise the same. Airflow starts a new history for it | Yes |
+| `renamed-task` | The same for a task | Yes |
+| `changed-schedule` | Another `schedule` or `timezone` | Yes |
+| `catchup-enabled` | `catchup` is now true, so Airflow creates the missed runs | Yes |
+| `earlier-start-date` | An earlier `start_date` | Yes |
+| `changed-operator` | A task has another operation or operator class | Yes |
+| `fewer-retries` | Fewer `retries`. No value counts as 0, which is Airflow's default | Yes |
+| `removed-timeout` | `execution_timeout` or `dagrun_timeout` is gone | Yes |
+| `removed-task` | A task is gone | No |
+| `added-dag` | A new DAG | No |
+| `added-task` | A new task | No |
+| `other` | Everything else | No |
+
+A renamed DAG or task is found only if nothing else in it changed and no other one is equal to it. Otherwise it is one that was removed and one that was added. To refuse every DAG ID that disappears, name both `removed-dag` and `renamed-dag`.
+
 To compare two versions of a dag-factory repository, see [Check dag-factory files](dag-factory.md#review-a-change).
 
 ### Export Python files
@@ -176,6 +211,7 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
 | `dagfoundry plan --base-ref main pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
 | `dagfoundry plan --from dag-factory --base-ref main dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
+| `dagfoundry plan --base-ref main pipelines/ --fail-on removed-dag` | The same, and exit with 1 if a DAG was removed |
 | `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |
 
 These are planned.

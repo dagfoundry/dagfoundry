@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from dagfoundry.compiler.diff import PlanDiff, render_diff_json, render_diff_text
+from dagfoundry.compiler.risk import ChangeClass
 from dagfoundry.migration.plan import compare_dag_factory
 
 FIXTURE = (
@@ -96,7 +97,9 @@ def test_a_new_layout_is_not_a_change(tmp_path: Path) -> None:
 
 def test_a_removed_dag_shows_where_it_was(tmp_path: Path) -> None:
     diff = compare(
-        tmp_path, {"a.yml": "a: {}\nb: {}\n"}, {"a.yml": "a: {}\n", "c.yml": "\nc: {}\n"}
+        tmp_path,
+        {"a.yml": "a: {}\nb: {}\n"},
+        {"a.yml": "a: {}\n", "c.yml": "\nc: {catchup: false}\n"},
     )
     assert (diff.added_dags, diff.removed_dags) == (("c",), ("b",))
     text = render_diff_text(diff)
@@ -268,6 +271,84 @@ d:
   tasks: {t: {operator: x.OLD, task_group_name: g}}
 """
     assert compare(tmp_path, text, text.replace("OLD", "NEW")).has_changes
+
+
+# The class of a change
+
+
+@pytest.mark.parametrize(
+    ("base", "proposed", "expected"),
+    [
+        (
+            "d: {tasks: {t: {operator: x.A}}}",
+            "d: {tasks: {t: {operator: x.B}}}",
+            "changed-operator",
+        ),
+        ("d: {schedule: '@daily'}", "d: {schedule: '@hourly'}", "changed-schedule"),
+        ("d: {timetable: {callable: x.A}}", "d: {timetable: {callable: x.B}}", "changed-schedule"),
+        ("d: {}", "d: {catchup: true}", "catchup-enabled"),
+        ("d: {catchup: true}", "d: {}", "other"),
+        ("d: {dagrun_timeout: 60}", "d: {}", "removed-timeout"),
+        ("d: {dagrun_timeout: 60}", "d: {dagrun_timeout: 90}", "other"),
+        # A date, a time and text are three ways to write a start date.
+        ("d: {start_date: 2025-01-02}", "d: {start_date: '2025-01-01'}", "earlier-start-date"),
+        (
+            "d: {default_args: {start_date: 2025-01-02}}",
+            "d: {default_args: {start_date: 2025-01-01 12:00:00}}",
+            "earlier-start-date",
+        ),
+        ("d: {start_date: 2025-01-01}", "d: {start_date: 2025-01-02}", "other"),
+        ("d: {start_date: 2 days}", "d: {start_date: 3 days}", "other"),
+        # Defaults
+        ("d: {default_args: {retries: 2}}", "d: {default_args: {retries: 1}}", "fewer-retries"),
+        ("d: {default_args: {retries: 2}}", "d: {}", "fewer-retries"),
+        ("d: {default_args: {execution_timeout: 9}}", "d: {}", "removed-timeout"),
+        (
+            "d: {task_groups: {g: {default_args: {retries: 2}}}}",
+            "d: {task_groups: {g: {}}}",
+            "fewer-retries",
+        ),
+        # A task that loses its own value gets the default, and the other way round.
+        (
+            "d: {default_args: {retries: 3}, tasks: {t: {operator: x.A, retries: 1}}}",
+            "d: {default_args: {retries: 3}, tasks: {t: {operator: x.A}}}",
+            "other",
+        ),
+        (
+            "d: {default_args: {retries: 3}, tasks: {t: {operator: x.A}}}",
+            "d: {default_args: {retries: 3}, tasks: {t: {operator: x.A, retries: 0}}}",
+            "fewer-retries",
+        ),
+        (
+            (
+                "d: {default_args: {execution_timeout: 9}, tasks: {t: {operator: x.A, "
+                "execution_timeout: 5}}}"
+            ),
+            "d: {default_args: {execution_timeout: 9}, tasks: {t: {operator: x.A}}}",
+            "other",
+        ),
+        # The ID of a task in Airflow starts with its groups.
+        (
+            "d: {task_groups: {g: {}}, tasks: {t: {operator: x.A}}}",
+            "d: {task_groups: {g: {}}, tasks: {t: {operator: x.A, task_group_name: g}}}",
+            "renamed-task",
+        ),
+        (
+            "d: {task_groups: {g: {}}, tasks: {t: {operator: x.A, task_group_name: g}}}",
+            (
+                "d: {task_groups: {g: {prefix_group_id: false}}, "
+                "tasks: {t: {operator: x.A, task_group_name: g}}}"
+            ),
+            "renamed-task",
+        ),
+        ("d: {task_groups: {g: {}}}", "d: {task_groups: {g: {tooltip: x}}}", "other"),
+        ("d: {tasks: {t: {operator: x.A}}}", "d: {tasks: {u: {operator: x.A}}}", "renamed-task"),
+        ("d: {catchup: true}", "e: {catchup: true}", "renamed-dag"),
+    ],
+)
+def test_the_class_of_a_change(tmp_path: Path, base: str, proposed: str, expected: str) -> None:
+    diff = compare(tmp_path, base, proposed)
+    assert diff.class_counts == {ChangeClass(expected): 1}
 
 
 # The command

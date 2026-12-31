@@ -1,11 +1,12 @@
 """Compare two revisions of a dag-factory repository, as `dagfoundry plan` does for pipelines."""
 
+import json
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 from dagfoundry.compiler.diff import (
     DagDiff,
@@ -17,6 +18,7 @@ from dagfoundry.compiler.diff import (
     diff_dags,
     strict_equal,
 )
+from dagfoundry.compiler.risk import ChangeClass, classify_setting, find_task_renames
 from dagfoundry.core.diagnostics import LogicalPath, SourceLocation, format_path
 from dagfoundry.migration.dagfactory import SPECIAL_KEYS, DagFactoryDag, read_dag_factory
 from dagfoundry.parsers.yaml import TaggedValue
@@ -27,6 +29,8 @@ _TASK_OUTPUT = re.compile(r"\+(\w*)(?:\[['\"].*['\"]\])?")
 _XCOM_ARG = re.compile(r"\(+(.*?)\)")
 # The keys that _plain adds.
 _MARKS = frozenset({"$date", "$tag", "$float"})
+# Finds the class of a change from its path in the DAG and the two values.
+_Classify: TypeAlias = Callable[[LogicalPath, Any, Any], ChangeClass]
 
 
 def compare_dag_factory(
@@ -49,22 +53,25 @@ def compare_dag_factory(
         {dag.dag_id: dag for dag in after.dags},
         _diff_dag,
         lambda dag: dag.location,
+        lambda dag: _content(_normalize(dag.config)),
     )
     return PlanComparison(diff, after.diagnostics)
 
 
 def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagDiff:
     before, after = _normalize(base.config), _normalize(proposed.config)
+    classify = _classifier(base, proposed)
     before_tasks, after_tasks = before.pop("tasks"), after.pop("tasks")
     modified = []
     for task_id in sorted(before_tasks.keys() & after_tasks.keys()):
         path = ("tasks", task_id)
-        changes = _changes(base, proposed, path, before_tasks[task_id], after_tasks[task_id])
+        sides = before_tasks[task_id], after_tasks[task_id]
+        changes = _changes(base, proposed, path, *sides, classify)
         if found := tuple(changes):
             modified.append(TaskChange(task_id, found))
     return build_dag_diff(
         dag_id,
-        _changes(base, proposed, (), before, after),
+        _changes(base, proposed, (), before, after, classify),
         modified,
         {
             task_id: dag.origins.get(("tasks", task_id))
@@ -74,7 +81,91 @@ def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagD
         },
         before_tasks.keys(),
         find_dependencies(proposed.config),
+        find_task_renames(before_tasks, after_tasks, _task_content),
     )
+
+
+# What kind of change it is
+
+
+def _classifier(base: DagFactoryDag, proposed: DagFactoryDag) -> _Classify:
+    """Return a function that classifies the changes between two revisions of a DAG."""
+    before, after = _normalize(base.config), _normalize(proposed.config)
+    # A task has another ID in Airflow when it moves to another group, or when its group does.
+    old_ids, new_ids = airflow_task_ids(base.config), airflow_task_ids(proposed.config)
+    moved = {name for name in old_ids.keys() & new_ids.keys() if old_ids[name] != new_ids[name]}
+    groups_of_moved = {
+        group for dag in (before, after) for name in moved for group in _groups_around(dag, name)
+    }
+
+    def classify(path: LogicalPath, old: Any, new: Any) -> ChangeClass:
+        match path:
+            case ("tasks", _, "operator" | "decorator"):
+                return ChangeClass.CHANGED_OPERATOR
+            case ("tasks", str(task_id), "task_group_name") if task_id in moved:
+                return ChangeClass.RENAMED_TASK
+            case ("tasks", str(task_id), "retries" | "execution_timeout" | "start_date" as name):
+                # A task without a value of its own inherits one.
+                return classify_setting(
+                    name, _task_setting(before, task_id, name), _task_setting(after, task_id, name)
+                )
+            case ("task_groups", group) | (
+                "task_groups",
+                group,
+                "prefix_group_id" | "parent_group_name",
+            ) if group in groups_of_moved:
+                return ChangeClass.RENAMED_TASK
+            case (*_, "default_args"):
+                return _classify_defaults(old, new)
+            case (*_, "default_args", "retries" | "execution_timeout" | "start_date" as name):
+                return classify_setting(name, old, new)
+            case ("schedule" | "timetable" | "timezone" as name, *_):
+                return classify_setting(name, old, new)
+            case ("catchup" | "start_date" | "dagrun_timeout" as name,):
+                return classify_setting(name, old, new)
+        return ChangeClass.OTHER
+
+    return classify
+
+
+def _classify_defaults(old: Any, new: Any) -> ChangeClass:
+    """Classify a change that adds or removes all the default arguments of a group."""
+    old, new = (side if isinstance(side, dict) else {} for side in (old, new))
+    for name in ("start_date", "retries", "execution_timeout"):
+        found = classify_setting(name, old.get(name), new.get(name))
+        if found.is_risk:
+            return found
+    return ChangeClass.OTHER
+
+
+def _task_setting(dag: Mapping[str, Any], task_id: str, name: str) -> Any:
+    """Return the value of a task, or else the default of the closest group or of the DAG."""
+    task = dag["tasks"][task_id]
+    groups = (dag["task_groups"][group] for group in _groups_around(dag, task_id))
+    for fields in (task, *(group.get("default_args") for group in groups), dag["default_args"]):
+        if isinstance(fields, dict) and name in fields:
+            return fields[name]
+    return None
+
+
+def _groups_around(dag: Mapping[str, Any], task_id: str) -> list[str]:
+    """Return the groups that a task is in, the closest one first."""
+    found: list[str] = []
+    group = dag["tasks"][task_id].get("task_group_name")
+    while isinstance(group, str) and group in dag["task_groups"] and group not in found:
+        found.append(group)
+        group = dag["task_groups"][group].get("parent_group_name")
+    return found
+
+
+def _task_content(task: Mapping[str, Any], renames: Mapping[str, str]) -> str:
+    """Return everything in a task except its ID, with some of the tasks it needs renamed."""
+    needed = sorted(renames.get(name, name) for name in task["dependencies"])
+    return _content({**task, "dependencies": needed})
+
+
+def _content(value: Mapping[str, Any]) -> str:
+    return json.dumps(value, sort_keys=True)
 
 
 # What dag-factory builds from a value
@@ -192,7 +283,12 @@ def _outputs_read(task: Mapping[str, Any]) -> Iterator[str]:
 
 
 def _changes(
-    base: DagFactoryDag, proposed: DagFactoryDag, path: LogicalPath, before: Any, after: Any
+    base: DagFactoryDag,
+    proposed: DagFactoryDag,
+    path: LogicalPath,
+    before: Any,
+    after: Any,
+    classify: _Classify,
 ) -> Iterator[FieldChange]:
     """Compare two mappings field by field, down to the smallest one that differs."""
     for name in sorted(before.keys() | after.keys()):
@@ -200,7 +296,7 @@ def _changes(
         old, new = before.get(name), after.get(name)
         if name in before and name in after:
             if _has_fields(old) and _has_fields(new):
-                yield from _changes(base, proposed, inner, old, new)
+                yield from _changes(base, proposed, inner, old, new, classify)
                 continue
             if strict_equal(old, new):
                 continue
@@ -212,6 +308,7 @@ def _changes(
             new,
             _places(base, inner, old, new),
             _places(proposed, inner, new, old),
+            classify(inner, old, new),
         )
 
 

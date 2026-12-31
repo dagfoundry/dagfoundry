@@ -1,0 +1,13 @@
+version: 1
+pipeline:
+  name: orders
+  schedule: "@daily"
+  start_date: "2026-01-01"
+  dagrun_timeout: 2h
+tasks:
+  extract:
+    uses: airflow.operator@1
+    with:
+      class: airflow.providers.standard.operators.bash.BashOperator
+      arguments: {bash_command: python extract.py}
+    retries: 3

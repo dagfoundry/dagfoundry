@@ -62,6 +62,7 @@ Plan: 0 added, 2 modified, 0 removed, 0 unchanged (2 changed task(s), 2 downstre
 - Downstream tasks are found through `dependencies`, through task groups, and through outputs such as `+extract` or `extract.output`.
 - A change in `default_args` or in a task group is shown once for the DAG, and not on each task. Which arguments a task takes from `default_args` depends on its operator.
 - Import paths, environment variables and `__type__` objects are compared as they are written. The content of the files that they name, such as Python and SQL files, is not compared.
+- Every change has a [class](authoring.md#refuse-risky-changes), and `--fail-on` works here too. A task that moves to another task group is a `renamed-task`, because its ID in Airflow starts with the names of its groups. The retries and the timeout of a task are compared after `default_args`. A start date such as `2 days` is never an `earlier-start-date`.
 - An error in either version stops the command with exit code 1. Warnings do not.
 
 Add `--format markdown` for a pull request comment or `--format json` for tools. The report shows values from your files, so check it before you post it if a file can hold a password.

@@ -20,6 +20,7 @@ from dagfoundry.compiler.diff import (
     render_diff_text,
 )
 from dagfoundry.compiler.revision import read_revision
+from dagfoundry.compiler.risk import ChangeClass
 from dagfoundry.core.diagnostics import render_json, render_text
 from dagfoundry.exporters.python import ExportError, export_pipelines
 from dagfoundry.migration.dagfactory import DagFactoryReading, read_dag_factory
@@ -227,6 +228,14 @@ def plan(
     base_defaults_folder: Annotated[
         Path | None, typer.Option(help="The same for the base files.")
     ] = None,
+    fail_on: Annotated[
+        list[ChangeClass] | None,
+        typer.Option(
+            metavar="CLASS",
+            help="Exit with 1 if there is a change of this class, such as removed-dag. "
+            "Repeat it for more classes.",
+        ),
+    ] = None,
 ) -> None:
     """Compare two pipeline revisions and report direct changes and downstream impact."""
     check_defaults_folder("--defaults-folder", defaults_folder, source_format)
@@ -284,3 +293,8 @@ def plan(
             f"Run dagfoundry validate --from {source_format} to see them.",
             err=True,
         )
+    counts = comparison.diff.class_counts
+    if refused := [item for item in counts if item in (fail_on or ())]:
+        found = ", ".join(f"{item} ({counts[item]})" for item in refused)
+        typer.echo(f"Changes that --fail-on refuses: {found}.", err=True)
+        raise typer.Exit(ExitCode.INPUT_ERRORS)
