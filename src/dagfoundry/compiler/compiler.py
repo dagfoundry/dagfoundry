@@ -15,6 +15,7 @@ from dagfoundry.core.models import PipelineSpec, SourceMap
 from dagfoundry.parsers.yaml import ParsedFile, parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
+from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.dependencies import check_dependencies
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
 from dagfoundry.validation.semantic import check_duplicate_dag_ids, check_operations
@@ -32,6 +33,7 @@ class CompiledPipeline:
     container_runtime: Mapping[str, Any] | None = None
     classes: OperatorClasses = field(default_factory=OperatorClasses)
     project_source: ParsedFile | None = None
+    redaction: Redaction = field(default_factory=Redaction)
 
     def model_parameter(self, task_id: str | None, name: str) -> object:
         """Return a parameter of a task, or None if it has no such parameter."""
@@ -89,12 +91,19 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
         if file.name == PROJECT_FILE and os.path.isfile(file):
             continue
         source = parse_yaml(file, collector)
-        checked_file = None if source is None else check_pipeline_file(source, collector)
+        checked_file = (
+            None if source is None else check_pipeline_file(source, collector, project.redaction)
+        )
         if checked_file is not None:
             catalog = (*BUILTIN_OPERATIONS, *project.operations)
             check_dependencies(checked_file, collector, catalog)
             check_operations(
-                checked_file, catalog, project.callables, collector, classes=project.classes
+                checked_file,
+                catalog,
+                project.callables,
+                collector,
+                classes=project.classes,
+                redaction=project.redaction,
             )
             checked.append((file, checked_file, project, catalog))
     check_duplicate_dag_ids([checked_file for _, checked_file, _, _ in checked], collector)
@@ -125,6 +134,7 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
                 container_runtime=project.container_runtime,
                 classes=project.classes,
                 project_source=project.defaults.source if project.defaults else None,
+                redaction=project.redaction,
             )
         )
     return Compilation(

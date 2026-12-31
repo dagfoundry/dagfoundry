@@ -16,12 +16,18 @@ from dagfoundry.compiler.diff import (
     build_dag_diff,
     changed_parts,
     diff_dags,
-    strict_equal,
 )
+from dagfoundry.compiler.project import ProjectFinder
 from dagfoundry.compiler.risk import ChangeClass, classify_setting, find_task_renames
-from dagfoundry.core.diagnostics import LogicalPath, SourceLocation, format_path
+from dagfoundry.core.diagnostics import (
+    DiagnosticCollector,
+    LogicalPath,
+    SourceLocation,
+    format_path,
+)
 from dagfoundry.migration.dagfactory import SPECIAL_KEYS, DagFactoryDag, read_dag_factory
 from dagfoundry.parsers.yaml import TaggedValue
+from dagfoundry.registry.redaction import Redaction, redact, strict_equal
 
 # How a TaskFlow task names a task whose output it reads: +extract or +extract["key"].
 _TASK_OUTPUT = re.compile(r"\+(\w*)(?:\[['\"].*['\"]\])?")
@@ -48,17 +54,32 @@ def compare_dag_factory(
     after = read_dag_factory(proposed, defaults_folder)
     if before.has_errors or after.has_errors:
         return PlanComparison(None, (*before.diagnostics, *after.diagnostics))
+    # Only its sensitive names matter here. dag-factory does not know the project file.
+    collector = DiagnosticCollector()
+    projects = ProjectFinder(collector)
+    redactions = {
+        dag.file: projects.project_of(dag.file).redaction for dag in (*before.dags, *after.dags)
+    }
+    if collector.diagnostics:
+        return PlanComparison(None, collector.diagnostics)
+
+    def diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagDiff:
+        rules = (redactions[base.file], redactions[proposed.file])
+        return _diff_dag(dag_id, base, proposed, rules)
+
     diff = diff_dags(
         {dag.dag_id: dag for dag in before.dags},
         {dag.dag_id: dag for dag in after.dags},
-        _diff_dag,
+        diff_dag,
         lambda dag: dag.location,
         lambda dag: _content(_normalize(dag.config)),
     )
     return PlanComparison(diff, after.diagnostics)
 
 
-def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagDiff:
+def _diff_dag(
+    dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag, rules: tuple[Redaction, ...]
+) -> DagDiff:
     before, after = _normalize(base.config), _normalize(proposed.config)
     classify = _classifier(base, proposed)
     before_tasks, after_tasks = before.pop("tasks"), after.pop("tasks")
@@ -66,12 +87,12 @@ def _diff_dag(dag_id: str, base: DagFactoryDag, proposed: DagFactoryDag) -> DagD
     for task_id in sorted(before_tasks.keys() & after_tasks.keys()):
         path = ("tasks", task_id)
         sides = before_tasks[task_id], after_tasks[task_id]
-        changes = _changes(base, proposed, path, *sides, classify)
+        changes = _changes(base, proposed, path, *sides, classify, rules)
         if found := tuple(changes):
             modified.append(TaskChange(task_id, found))
     return build_dag_diff(
         dag_id,
-        _changes(base, proposed, (), before, after, classify),
+        _changes(base, proposed, (), before, after, classify, rules),
         modified,
         {
             task_id: dag.origins.get(("tasks", task_id))
@@ -289,6 +310,7 @@ def _changes(
     before: Any,
     after: Any,
     classify: _Classify,
+    rules: tuple[Redaction, ...],
 ) -> Iterator[FieldChange]:
     """Compare two mappings field by field, down to the smallest one that differs."""
     for name in sorted(before.keys() | after.keys()):
@@ -296,7 +318,7 @@ def _changes(
         old, new = before.get(name), after.get(name)
         if name in before and name in after:
             if _has_fields(old) and _has_fields(new):
-                yield from _changes(base, proposed, inner, old, new, classify)
+                yield from _changes(base, proposed, inner, old, new, classify, rules)
                 continue
             if strict_equal(old, new):
                 continue
@@ -304,12 +326,23 @@ def _changes(
         shown = inner[2:] if inner[0] == "tasks" else inner
         yield FieldChange(
             format_path(shown),
-            old,
-            new,
+            *_redact(inner, old, new, rules),
             _places(base, inner, old, new),
             _places(proposed, inner, new, old),
             classify(inner, old, new),
         )
+
+
+def _redact(
+    path: LogicalPath, before: Any, after: Any, rules: tuple[Redaction, ...]
+) -> tuple[Any, Any]:
+    """Take out of a change what one of the revisions hides."""
+    # The ID of a task or of a group is not the name of a value.
+    names = path[2:] if path[0] in ("tasks", "task_groups") else path
+    if any(rule.hides(name) for rule in rules for name in names):
+        return redact(before, after, {()})
+    parts = {part for rule in rules for side in (before, after) for part in rule.find_named(side)}
+    return redact(before, after, parts)
 
 
 def _has_fields(value: object) -> bool:

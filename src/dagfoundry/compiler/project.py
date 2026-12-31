@@ -12,6 +12,7 @@ from dagfoundry.parsers.yaml import parse_yaml
 from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.etl import CatalogLoadError, load_etl_catalog
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
+from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.schema import check_project_file
 
 PROJECT_FILE = "dagfoundry.yaml"
@@ -26,6 +27,7 @@ class Project:
     container_runtime: Mapping[str, Any] | None = None
     classes: OperatorClasses = field(default_factory=OperatorClasses)
     defaults: DefaultsLayer | None = None
+    redaction: Redaction = field(default_factory=Redaction)
 
 
 class ProjectFinder:
@@ -134,4 +136,12 @@ class ProjectFinder:
             content.container_runtime,
             OperatorClasses(content.operators) if valid else OperatorClasses(),
             DefaultsLayer(content.defaults, source),
+            Redaction(
+                tuple(content.sensitive_names),
+                {
+                    operation.reference: operation.arguments_schema
+                    for operation in operations
+                    if operation.arguments_schema is not None
+                },
+            ),
         )

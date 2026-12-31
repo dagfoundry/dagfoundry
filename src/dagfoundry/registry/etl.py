@@ -193,6 +193,48 @@ def validate_arguments_against_schema(
     return tuple(_check_object(values, schema, defs, ()))
 
 
+def sensitive_arguments(
+    value: object, schema: Mapping[str, Any]
+) -> Iterator[tuple[str | int, ...]]:
+    """Yield the path of each argument that the schema of an operation marks as sensitive.
+
+    The mark is `writeOnly: true` or `format: password`. Pydantic writes both for a SecretStr.
+    """
+    yield from _sensitive_parts(value, schema, _defs_of(schema), ())
+
+
+def _sensitive_parts(
+    value: object,
+    schema: Mapping[str, Any],
+    defs: Mapping[str, Any],
+    path: tuple[str | int, ...],
+) -> Iterator[tuple[str | int, ...]]:
+    resolved = _resolve_ref(schema, defs)
+    # The mark can be next to a reference too.
+    if any(
+        item.get("writeOnly") is True or item.get("format") == "password"
+        for item in (schema, resolved)
+    ):
+        yield path
+        return
+    for keyword in ("anyOf", "oneOf", "allOf"):
+        variants = resolved.get(keyword)
+        for variant in variants if isinstance(variants, list) else ():
+            if isinstance(variant, Mapping):
+                yield from _sensitive_parts(value, variant, defs, path)
+    if isinstance(value, Mapping):
+        props = _mapping_properties(resolved)
+        for name, item in value.items():
+            part = props.get(name, resolved.get("additionalProperties"))
+            if isinstance(part, Mapping):
+                yield from _sensitive_parts(item, part, defs, (*path, name))
+    elif isinstance(value, list):
+        part = resolved.get("items")
+        if isinstance(part, Mapping):
+            for index, item in enumerate(value):
+                yield from _sensitive_parts(item, part, defs, (*path, index))
+
+
 def _check_object(
     values: Mapping[Any, object],
     schema: Mapping[str, Any],
@@ -287,6 +329,7 @@ def _check_value(
                 path,
                 expected=f"one of {choices}",
                 found=repr(value),
+                hidden_found=type_name(value),
             )
         return
 

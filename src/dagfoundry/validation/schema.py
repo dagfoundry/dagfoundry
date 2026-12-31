@@ -26,6 +26,7 @@ from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.operations import json_problems
+from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.schedule import schedule_problem, timetable_schedule_problem
 
 SCHEMA_VERSION = 1
@@ -79,11 +80,18 @@ _EXPECTED_TYPES = {
 }
 
 
-def invalid_value(message: str, suggestion: str | None = None) -> PydanticCustomError:
-    """Build the error that a validator raises to give its own message."""
+def invalid_value(
+    message: str, suggestion: str | None = None, *, hidden: str | None = None
+) -> PydanticCustomError:
+    """Build the error that a validator raises to give its own message.
+
+    A message that shows a value of a param needs a second one, for a param that is sensitive.
+    """
     # The message is an argument and not the template, so braces in it are safe.
     return PydanticCustomError(
-        "invalid_value", "{message}", {"message": message, "suggestion": suggestion}
+        "invalid_value",
+        "{message}",
+        {"message": message, "suggestion": suggestion, "hidden": hidden},
     )
 
 
@@ -294,7 +302,10 @@ def _check_limit(value: object, info: ValidationInfo) -> object:
     _check_param_value(value, type_)
     minimum = info.data.get("minimum")
     if info.field_name == "maximum" and minimum is not None and minimum > value:
-        raise invalid_value(f"The maximum {value} is below the minimum {minimum}.")
+        raise invalid_value(
+            f"The maximum {value} is below the minimum {minimum}.",
+            hidden="The maximum is below the minimum.",
+        )
     return value
 
 
@@ -309,12 +320,19 @@ def _check_default(value: Any, info: ValidationInfo) -> Any:
         raise invalid_value(
             f'The default {_quoted(value)} is not in "enum".',
             f"Use {one_of(map(_quoted, allowed))}.",
+            hidden='The default is not in "enum".',
         )
     minimum, maximum = info.data.get("minimum"), info.data.get("maximum")
     if minimum is not None and value < minimum:
-        raise invalid_value(f"The default {value} is below the minimum {minimum}.")
+        raise invalid_value(
+            f"The default {value} is below the minimum {minimum}.",
+            hidden="The default is below the minimum.",
+        )
     if maximum is not None and value > maximum:
-        raise invalid_value(f"The default {value} is above the maximum {maximum}.")
+        raise invalid_value(
+            f"The default {value} is above the maximum {maximum}.",
+            hidden="The default is above the maximum.",
+        )
     return value
 
 
@@ -442,6 +460,12 @@ class PipelineFile(StrictFields):
     ]
 
 
+def _check_name_pattern(value: str) -> str:
+    if not value.strip():
+        raise invalid_value("The name is empty.", "Write a name, or a pattern such as *_dsn.")
+    return value
+
+
 class ProjectFile(StrictFields):
     """A whole version 1 project file. The import paths are checked when they are registered."""
 
@@ -452,6 +476,7 @@ class ProjectFile(StrictFields):
     catalogs: list[str] = []
     container_runtime: Annotated[dict[str, Any] | None, _not_null("dict")] = None
     defaults: ProjectDefaults = ProjectDefaults()
+    sensitive_names: list[Annotated[str, AfterValidator(_check_name_pattern)]] = []
 
 
 @dataclass(frozen=True)
@@ -478,11 +503,15 @@ class CheckedFile:
     tasks: Mapping[str, UsableTask]
 
 
-def check_pipeline_file(source: ParsedFile, collector: DiagnosticCollector) -> CheckedFile | None:
+def check_pipeline_file(
+    source: ParsedFile, collector: DiagnosticCollector, redaction: Redaction | None = None
+) -> CheckedFile | None:
     """Check one file. Return None if there is nothing in it that later checks could use."""
     if not _has_known_version(source, collector) or not isinstance(source.data, dict):
         return None
-    content, problems = _check_shape(PipelineFile, _pipeline_model_at, source, collector)
+    content, problems = _check_shape(
+        PipelineFile, _pipeline_model_at, source, collector, redaction or Redaction()
+    )
 
     def usable(path: LogicalPath, default: Any = None) -> Any:
         """Return the value at a path, unless a problem concerns it or something around it."""
@@ -596,6 +625,7 @@ def _check_shape(
     model_at: Callable[[LogicalPath], type[BaseModel]],
     source: ParsedFile,
     collector: DiagnosticCollector,
+    redaction: Redaction | None = None,
 ) -> tuple[Model | None, list[LogicalPath]]:
     """Check a file against a model. Return the content if it is valid, and where it is not.
 
@@ -628,6 +658,10 @@ def _check_shape(
             code, location = "DF007", source.locate(path)
         else:
             message, suggestion = _describe(item)
+            hidden = item.get("ctx", {}).get("hidden")
+            # Only the checks of a param give a message to use instead.
+            if hidden and redaction is not None and redaction.hides(path[2]):
+                message, suggestion = hidden, None
             # Pydantic ends the path of a problem with a key like this.
             if path[-1] == "[key]":
                 path = path[:-1]

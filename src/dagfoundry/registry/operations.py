@@ -205,6 +205,8 @@ class ParameterProblem:
     expected: str | None = None
     # The type found for a wrong type, or the name used for a callable or a class.
     found: str | None = None
+    # What to show instead if `found` holds the value itself and the value is sensitive.
+    hidden_found: str | None = None
     # The names that do exist, for an unknown parameter, callable or class.
     known_names: tuple[str, ...] = ()
 

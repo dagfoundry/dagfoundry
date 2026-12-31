@@ -13,6 +13,7 @@ from typing import Any, TypeAlias, TypeVar
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import PIPELINE_DEFAULTS, PLAN_VERSION, render_plan
+from dagfoundry.compiler.project import ProjectFinder
 from dagfoundry.compiler.risk import (
     ChangeClass,
     classify_setting,
@@ -20,17 +21,23 @@ from dagfoundry.compiler.risk import (
     find_renames,
     find_task_renames,
 )
-from dagfoundry.core.diagnostics import Diagnostic, LogicalPath, Severity, SourceLocation
+from dagfoundry.core.diagnostics import (
+    Diagnostic,
+    DiagnosticCollector,
+    LogicalPath,
+    Severity,
+    SourceLocation,
+)
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
+from dagfoundry.registry.redaction import Redaction, redact, strict_equal
 
 _DagT = TypeVar("_DagT")
 # Finds where a field is written, from the task ID (None for the pipeline) and the path.
 _Locate: TypeAlias = Callable[[str | None, LogicalPath], SourceLocation | None]
 
-# Shown in place of the value of an environment variable, which can be a password.
-_HIDDEN = "(hidden)"
-_HIDDEN_CHANGED = "(hidden, changed)"
+# What a report still shows of a param whose name is sensitive.
+_SHOWN_OF_PARAM = frozenset({"type", "description"})
 _UNREADABLE = "unreadable"
 # Starts the name of a change in one of the container settings.
 _SETTING = "container_runtime."
@@ -341,6 +348,8 @@ def _places(places: Mapping[str, SourceLocation | None]) -> dict[str, SourceLoca
 def _load_side(paths: list[Path]) -> tuple[dict[str, dict[str, Any]], tuple[Diagnostic, ...]]:
     if paths and all(path.suffix.lower() == ".json" and path.is_file() for path in paths):
         docs: dict[str, dict[str, Any]] = {}
+        collector = DiagnosticCollector()
+        projects = ProjectFinder(collector)
         for path in paths:
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or data.get("plan_version") != PLAN_VERSION:
@@ -348,8 +357,10 @@ def _load_side(paths: list[Path]) -> tuple[dict[str, dict[str, Any]], tuple[Diag
                     f'"{path}" is not a valid DagFoundry plan (expected plan_version {PLAN_VERSION}).'
                 )
             for item in data.get("pipelines", ()):
-                docs[str(item["dag_id"])] = dict(item)
-        return docs, ()
+                # A saved plan holds every value, and not which of them are sensitive.
+                redaction = projects.project_of(path).redaction
+                docs[str(item["dag_id"])] = {**item, "_redaction": redaction}
+        return docs, collector.diagnostics
 
     result = compile_pipelines(paths)
     if result.has_errors:
@@ -401,6 +412,7 @@ def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[s
             entry["container_runtime"] = runtime
         entry["_container_ops"] = sorted(container_ops)
         entry["_locate"] = _locator(compiled)
+        entry["_redaction"] = compiled.redaction
         docs[dag_id] = entry
     return docs
 
@@ -482,17 +494,37 @@ def _change(
     before: Any,
     after: Any,
     name: str = "",
+    hidden: Iterable[LogicalPath] = (),
 ) -> FieldChange:
-    """Describe a change of a field, with the place of each part that differs."""
+    """Describe a change of a field, with the place of each part that differs.
+
+    `hidden` holds the parts not to show, besides the ones that have a sensitive name.
+    """
     places: tuple[list[SourceLocation], list[SourceLocation]] = ([], [])
     for part, *exists in changed_parts(before, after):
         for side, has_part, found in zip((base, proposed), exists, places, strict=True):
             place = _find(side, task_id, (*path, *part)) if has_part else None
             if place is not None and place not in found:
                 found.append(place)
+    named = (
+        part
+        for rules in _redactions(base, proposed)
+        for value in (before, after)
+        for part in rules.find_named(value)
+    )
+    before, after = redact(before, after, {*hidden, *named})
     return FieldChange(
         name or ".".join(map(str, path)), before, after, tuple(places[0]), tuple(places[1])
     )
+
+
+def _redactions(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> tuple[Redaction, ...]:
+    """Return what each revision hides. A report hides what either of them does."""
+    return tuple(side.get("_redaction") or Redaction() for side in (base, proposed))
+
+
+def _is_sensitive(base: Mapping[str, Any], proposed: Mapping[str, Any], name: str) -> bool:
+    return any(rules.hides(name) for rules in _redactions(base, proposed))
 
 
 def _reference(task: Mapping[str, Any]) -> str:
@@ -578,7 +610,16 @@ def _diff_single_dag(
             before = b_task.get(field_name)
             after = p_task.get(field_name)
             if not strict_equal(before, after):
-                change = _change(base, proposed, task_id, (field_name,), before, after)
+                marked = (
+                    part
+                    for rules in _redactions(base, proposed)
+                    for task in (b_task, p_task)
+                    for part in rules.find_marked(_reference(task), task.get("parameters"))
+                    if field_name == "parameters"
+                )
+                change = _change(
+                    base, proposed, task_id, (field_name,), before, after, hidden=marked
+                )
                 found = _classify_task_field(field_name, b_task, p_task)
                 changes.append(replace(change, change_class=found))
         changes.extend(_file_changes(base, proposed, b_task, p_task))
@@ -664,7 +705,13 @@ def _param_changes(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> Iter
     for name in sorted(before.keys() | after.keys()):
         if not strict_equal(before.get(name), after.get(name)):
             path = ("params", name)
-            yield _change(base, proposed, None, path, before.get(name), after.get(name))
+            sides = before.get(name), after.get(name)
+            hidden: set[LogicalPath] = set()
+            if _is_sensitive(base, proposed, name):
+                hidden = {
+                    (part,) for side in sides for part in side or () if part not in _SHOWN_OF_PARAM
+                }
+            yield _change(base, proposed, None, path, *sides, hidden=hidden)
     # The trigger form shows the params in this order.
     if before.keys() == after.keys() and list(before) != list(after):
         yield _change(base, proposed, None, ("params",), list(before), list(after), "params_order")
@@ -678,19 +725,26 @@ def _runtime_changes(base: Mapping[str, Any], proposed: Mapping[str, Any]) -> li
         changes.append(_change(base, proposed, None, ("container_image",), before, after))
     before_runtime = base.get("container_runtime") or {}
     after_runtime = proposed.get("container_runtime") or {}
+
+    def compare(path: LogicalPath, before: object, after: object, is_hidden: bool) -> None:
+        if not strict_equal(before, after):
+            hidden: tuple[LogicalPath, ...] = ((),) if is_hidden else ()
+            changes.append(_change(base, proposed, None, path, before, after, hidden=hidden))
+
     for name in sorted(before_runtime.keys() | after_runtime.keys()):
         before, after = before_runtime.get(name), after_runtime.get(name)
         path: LogicalPath = ("container_runtime", name)
         if name != "environment_vars":
-            if not strict_equal(before, after):
-                changes.append(_change(base, proposed, None, path, before, after))
+            compare(path, before, after, _is_sensitive(base, proposed, name))
         elif isinstance(before, dict | None) and isinstance(after, dict | None):
             before_vars, after_vars = before or {}, after or {}
             for variable in sorted(before_vars.keys() | after_vars.keys()):
-                before, after = before_vars.get(variable), after_vars.get(variable)
-                changes.extend(_hidden_change(base, proposed, (*path, variable), before, after))
+                # Any variable can hold a password, whatever its name is.
+                compare(
+                    (*path, variable), before_vars.get(variable), after_vars.get(variable), True
+                )
         else:
-            changes.extend(_hidden_change(base, proposed, path, before, after))
+            compare(path, before, after, True)
     return changes
 
 
@@ -714,21 +768,6 @@ def _fold_settings(changes: list[FieldChange]) -> list[FieldChange]:
     return folded
 
 
-def _hidden_change(
-    base: Mapping[str, Any],
-    proposed: Mapping[str, Any],
-    path: LogicalPath,
-    before: object,
-    after: object,
-) -> Iterator[FieldChange]:
-    """Report that a value changed without showing it, or anything computed from it."""
-    if strict_equal(before, after):
-        return
-    shown_before = None if before is None else _HIDDEN
-    shown_after = None if after is None else _HIDDEN if before is None else _HIDDEN_CHANGED
-    yield _change(base, proposed, None, path, shown_before, shown_after)
-
-
 def _file_changes(
     base: Mapping[str, Any],
     proposed: Mapping[str, Any],
@@ -741,9 +780,21 @@ def _file_changes(
     for parameter in sorted(before_files.keys() | after_files.keys()):
         before, after = before_files.get(parameter), after_files.get(parameter)
         if before != after:
-            task_id, path = str(proposed_task["task_id"]), ("files", parameter)
-            shown = _short(before), _short(after)
-            yield _change(base, proposed, task_id, path, *shown, f"{parameter}_file")
+            path: LogicalPath = ("files", parameter)
+            hidden: tuple[LogicalPath, ...] = ()
+            if _is_sensitive(base, proposed, parameter):
+                # The name of the file is the value of the parameter, so name its line instead.
+                path, hidden = ("parameters", parameter), ((),)
+            yield _change(
+                base,
+                proposed,
+                str(proposed_task["task_id"]),
+                path,
+                _short(before),
+                _short(after),
+                f"{parameter}_file",
+                hidden,
+            )
 
 
 def _short(fingerprint: str | None) -> str | None:
@@ -780,19 +831,6 @@ def _compute_downstream_review(
         DownstreamReview(task_id=task_id, caused_by=tuple(sorted(origins)))
         for task_id, origins in sorted(causes.items())
     )
-
-
-def strict_equal(left: Any, right: Any) -> bool:
-    """Compare JSON values strictly so `1`, `1.0`, and `True` are not treated as equal."""
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, dict):
-        return left.keys() == right.keys() and all(strict_equal(left[k], right[k]) for k in left)
-    if isinstance(left, list):
-        return len(left) == len(right) and all(
-            strict_equal(a, b) for a, b in zip(left, right, strict=True)
-        )
-    return bool(left == right)
 
 
 def render_diff_json(diff: PlanDiff) -> str:

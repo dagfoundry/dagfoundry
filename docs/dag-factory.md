@@ -65,7 +65,7 @@ Plan: 0 added, 2 modified, 0 removed, 0 unchanged (2 changed task(s), 2 downstre
 - Every change has a [class](authoring.md#refuse-risky-changes), and `--fail-on` works here too. A task that moves to another task group is a `renamed-task`, because its ID in Airflow starts with the names of its groups. The retries and the timeout of a task are compared after `default_args`. A start date such as `2 days` is never an `earlier-start-date`.
 - An error in either version stops the command with exit code 1. Warnings do not.
 
-Add `--format markdown` for a pull request comment or `--format json` for tools. The report shows values from your files, so check it before you post it if a file can hold a password.
+Add `--format markdown` for a pull request comment or `--format json` for tools. The report hides [values with a sensitive name](authoring.md#hidden-values), such as `password` or `token`. To hide more names, put a `dagfoundry.yaml` with `sensitive_names` in the folder of the files or above it. A secret inside another text, such as a `bash_command`, is not found, so check the report before you post it.
 
 ## Defaults
 

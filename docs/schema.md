@@ -240,7 +240,7 @@ A task cannot need itself, and tasks cannot need each other in a loop.
 
 ## Project file
 
-A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the [defaults](#defaults) for task settings, the Python callables that a [`python.call@1`](operations.md) task can name, the operator classes that an [`airflow.operator@1`](operations.md#use-any-airflow-operator) task can use, and the catalogs and runtime settings for container operations.
+A project can have one more file, named `dagfoundry.yaml`. It holds what the pipelines share. That is the [defaults](#defaults) for task settings, the Python callables that a [`python.call@1`](operations.md) task can name, the operator classes that an [`airflow.operator@1`](operations.md#use-any-airflow-operator) task can use, the catalogs and runtime settings for container operations, and the names of [values to hide](authoring.md#hidden-values) in reports.
 
 ```yaml
 version: 1
@@ -257,8 +257,9 @@ callables:
 | `catalogs` | list of strings | No | `[]` | `[catalog.json]` | Paths to container ETL operation catalog files exported by `dagfoundry-container catalog`, relative to `dagfoundry.yaml` |
 | `container_runtime` | mapping | No | None | `{image: dagfoundry-container:dev, environment: pilot, release: rel-001}` | Deployment runtime settings passed to `DagFoundryDockerOperator` |
 | `defaults` | mapping | No | `{}` | `{retries: 2, retry_delay: 5m}` | Settings for every task of the project that neither the task nor its pipeline sets. See [Defaults](#defaults) |
+| `sensitive_names` | list of strings | No | `[]` | `[customer_ref, "*_db"]` | More names whose values no report shows. See [Hidden values](authoring.md#hidden-values) |
 
-DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without defaults, callables, container operations or a limit on operator classes needs no such file.
+DagFoundry uses the closest `dagfoundry.yaml` in the folder of the pipeline file or in a folder above it. The folder you run the command from makes no difference. A project without defaults, callables, container operations, a limit on operator classes or names of its own to hide needs no such file.
 
 ## Rules for every field
 
