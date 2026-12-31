@@ -22,6 +22,7 @@ from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
 from dagfoundry.core.diagnostics import Diagnostic
 from dagfoundry.core.duration import duration_parts
+from dagfoundry.core.groups import find_groups
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, SHELL
 from dagfoundry.registry.operations import Operation
@@ -239,7 +240,12 @@ def render_python_dag(
         f"from datetime import datetime, time{', timedelta' if has_duration else ''}",
         "from zoneinfo import ZoneInfo",
     ]
-    airflow_imports: set[str] = {"DAG", *(["Param"] if pipeline.params else [])}
+    groups = find_groups(task.task_id for task in ordered_tasks)
+    airflow_imports: set[str] = {
+        "DAG",
+        *(["Param"] if pipeline.params else []),
+        *(["TaskGroup"] if groups else []),
+    }
     provider_imports: list[str] = []
     plugin_imports: list[str] = []
     callable_imports: list[str] = []
@@ -356,7 +362,9 @@ def render_python_dag(
     lines.append("")
     lines.extend(import_lines)
     # A task whose ID is the name of an import, such as BashOperator, gets another name.
-    var_names = _task_var_names(ordered_tasks, _imported_names(import_lines))
+    var_names = _var_names(
+        [*groups, *(task.task_id for task in ordered_tasks)], _imported_names(import_lines)
+    )
 
     if has_container_task and container_runtime is not None:
         lines.append("")
@@ -397,6 +405,11 @@ def render_python_dag(
             ") as dag:",
         ]
     )
+
+    for group in groups:
+        parent, _, name = group.rpartition(".")
+        around = f", parent_group={var_names[parent]}" if parent else ""
+        lines.append(f"    {var_names[group]} = TaskGroup(group_id={name!r}{around})")
 
     for task in ordered_tasks:
         var = var_names[task.task_id]
@@ -512,10 +525,15 @@ def _render_task(
         f"        {name}={_setting_expr(value)}," for name, value in task.settings.items()
     ]
 
+    group, _, name = task.task_id.rpartition(".")
+    task_id = [f"        task_id={name!r},"]
+    if group:
+        task_id.append(f"        task_group={var_names[group]},")
+
     if op_ref == "empty.run@1":
         return [
             f"    {var} = EmptyOperator(",
-            f"        task_id={task.task_id!r},",
+            *task_id,
             *settings_args,
             "    )",
         ]
@@ -524,7 +542,7 @@ def _render_task(
         cmd = str(params["command"])
         return [
             f"    {var} = BashOperator(",
-            f"        task_id={task.task_id!r},",
+            *task_id,
             *_text_argument("bash_command", cmd, BASH_TEMPLATE_ENDINGS, "command"),
             # Without a folder, Airflow runs the command in a new temporary one.
             "        cwd=PIPELINE_FOLDER,",
@@ -545,7 +563,7 @@ def _render_task(
                 ) from error
         return [
             f"    {var} = SQLExecuteQueryOperator(",
-            f"        task_id={task.task_id!r},",
+            *task_id,
             f"        conn_id={params['connection']!r},",
             *_text_argument("sql", query, SQL_TEMPLATE_ENDINGS, "query"),
             *settings_args,
@@ -561,7 +579,7 @@ def _render_task(
             op_kwargs = f"_check_arguments({task.task_id!r}, {cname!r}, {function}, {op_kwargs})"
         return [
             f"    {var} = PythonOperator(",
-            f"        task_id={task.task_id!r},",
+            *task_id,
             f"        python_callable={function},",
             f"        op_kwargs={op_kwargs},",
             *settings_args,
@@ -572,7 +590,7 @@ def _render_task(
         operator_arguments: Any = params.get("arguments", {})
         return [
             f"    {var} = {class_names[task.task_id]}(",
-            f"        task_id={task.task_id!r},",
+            *task_id,
             *_keyword_arguments(operator_arguments),
             *settings_args,
             "    )",
@@ -594,7 +612,7 @@ def _render_task(
 
     lines = [
         f"    {var} = DagFoundryDockerOperator(",
-        f"        task_id={task.task_id!r},",
+        *task_id,
         "        runtime=CONTAINER_RUNTIME,",
         f"        operation={operation.reference!r},",
         f"        arguments={container_args!r},",
@@ -735,14 +753,14 @@ def _imported_names(import_lines: Iterable[str]) -> set[str]:
     }
 
 
-def _task_var_names(tasks: list[TaskSpec], imported: set[str]) -> dict[str, str]:
-    """Choose the variable of each task. None takes a name that the module already uses."""
+def _var_names(ids: Iterable[str], imported: set[str]) -> dict[str, str]:
+    """Choose the variable of each group and task. None takes a name that is already in use."""
     used = {*_RESERVED_NAMES} | imported
     mapping: dict[str, str] = {}
-    for task in tasks:
-        candidate = _unused_name(_safe_identifier(task.task_id), used)
+    for name in ids:
+        candidate = _unused_name(_safe_identifier(name), used)
         used.add(candidate)
-        mapping[task.task_id] = candidate
+        mapping[name] = candidate
     return mapping
 
 

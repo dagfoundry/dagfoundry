@@ -29,7 +29,7 @@ PIPELINE = "version: 1\npipeline:\n  name: a\n  schedule: null\n  start_date: 20
 TASK = PIPELINE + "tasks:\n  t:\n"
 FILES = sorted(
     file
-    for folder in ("examples", "tests/corpus", "tests/compiler/risks")
+    for folder in ("examples", "tests/corpus", "tests/golden", "tests/compiler/risks")
     for file in (ROOT / folder).rglob("*.yaml")
     if file.name != "dagfoundry.yaml"
     and "dagfactory" not in file.parts
@@ -144,6 +144,12 @@ MISTAKES = [
     TASK + "    uses: shell.run@1\n    with: {comand: a}\n",
     TASK + "    uses: shell.run@1\n    with: {command: 1}\n",
     TASK + "    uses: airflow.operator@1\n    with: {class: a.B, arguments: {retries: 1}}\n",
+    TASK + "    tasks: {}\n",
+    TASK + "    tasks: {a: {uses: empty.run@1}}\n    retries: 1\n",
+    TASK + "    tasks: {a: {uses: empty.run@1, retry: 1}}\n",
+    TASK + "    tasks: {a: {tasks: {b: {uses: shell.run@1}}}}\n",
+    TASK + "    tasks: {a.b: {uses: empty.run@1}}\n",
+    TASK + "    tasks: {a: {uses: empty.run@1}}\n    defaults: {retry: 1}\n",
 ]
 
 

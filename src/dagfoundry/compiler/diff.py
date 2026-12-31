@@ -28,6 +28,7 @@ from dagfoundry.core.diagnostics import (
     Severity,
     SourceLocation,
 )
+from dagfoundry.core.groups import group_of
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
 from dagfoundry.registry.builtin import AIRFLOW_OPERATOR, PYTHON_CALLABLE, SQL
 from dagfoundry.registry.redaction import Redaction, redact, strict_equal
@@ -91,6 +92,7 @@ class DagDiff:
 
     `sources` says where the added tasks are, and where the removed ones were. A renamed task is
     in both lists, because Airflow sees it so, and `renamed_tasks` gives its new ID by its old one.
+    `task_groups` gives the ID of the closest group around each of these tasks that is in one.
     """
 
     dag_id: str
@@ -101,6 +103,7 @@ class DagDiff:
     downstream_review: tuple[DownstreamReview, ...]
     sources: Mapping[str, SourceLocation] = field(default_factory=dict)
     renamed_tasks: Mapping[str, str] = field(default_factory=dict)
+    task_groups: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def has_changes(self) -> bool:
@@ -192,6 +195,7 @@ class PlanDiff:
                     "removed_tasks": list(d.removed_tasks),
                     "renamed_tasks": dict(d.renamed_tasks),
                     "task_classes": d.task_classes,
+                    "task_groups": dict(d.task_groups),
                     "task_sources": _sources_to_dict(d.sources),
                     "modified_tasks": [
                         {"task_id": t.task_id, "changes": [c.to_dict() for c in t.changes]}
@@ -451,8 +455,8 @@ def _locator(compiled: CompiledPipeline) -> _Locate:
                 return in_project("operators", str(compiled.model_parameter(task_id, "class")))
             case ("operation" | "operation_version",):
                 path = ("uses",)
-            case ("dependencies",):
-                path = ("needs",)
+            case ("dependencies", *rest):
+                path = ("needs", *rest)
             case ("parameters", *rest):
                 path = ("with", *rest)
         first = FieldKey(dag_id, task_id, path[:1])
@@ -620,6 +624,8 @@ def _diff_single_dag(
                 change = _change(
                     base, proposed, task_id, (field_name,), before, after, hidden=marked
                 )
+                if field_name == "dependencies":
+                    change = _locate_needs(change, base, proposed, task_id)
                 found = _classify_task_field(field_name, b_task, p_task)
                 changes.append(replace(change, change_class=found))
         changes.extend(_file_changes(base, proposed, b_task, p_task))
@@ -640,6 +646,30 @@ def _diff_single_dag(
         base_tasks.keys(),
         {task_id: task.get("dependencies", ()) for task_id, task in proposed_tasks.items()},
         find_task_renames(base_tasks, proposed_tasks, _task_content),
+        {task_id: group_of(task_id) for task_id in (*base_tasks, *proposed_tasks)},
+    )
+
+
+def _locate_needs(
+    change: FieldChange, base: Mapping[str, Any], proposed: Mapping[str, Any], task_id: str
+) -> FieldChange:
+    """Locate the dependencies that only one revision has. A group around the task can add some."""
+
+    def places(
+        side: Mapping[str, Any], names: Any, others: Any, found: tuple[SourceLocation, ...]
+    ) -> tuple[SourceLocation, ...]:
+        own = (
+            _find(side, task_id, ("dependencies", name))
+            for name in names or ()
+            if name not in (others or ())
+        )
+        return tuple(dict.fromkeys(place for place in own if place is not None)) or found
+
+    before, after = change.before, change.after
+    return replace(
+        change,
+        before_sources=places(base, before, after, change.before_sources),
+        after_sources=places(proposed, after, before, change.after_sources),
     )
 
 
@@ -670,10 +700,12 @@ def build_dag_diff(
     base_tasks: Collection[str],
     dependencies: Mapping[str, Iterable[str]],
     renamed_tasks: Mapping[str, str],
+    groups: Mapping[str, str],
 ) -> DagDiff:
     """Add to the changes in a DAG the tasks that come and go, and the ones to review.
 
-    `dependencies` holds the tasks that each task of the proposed revision needs.
+    `dependencies` holds the tasks that each task of the proposed revision needs, and `groups` the
+    ID of the group around each task, which is empty for a task outside any group.
     """
     added_tasks = tuple(sorted(dependencies.keys() - set(base_tasks)))
     removed_tasks = tuple(sorted(set(base_tasks) - dependencies.keys()))
@@ -690,6 +722,7 @@ def build_dag_diff(
         downstream_review=downstream_review,
         sources=_places(sources),
         renamed_tasks=renamed_tasks,
+        task_groups={name: groups[name] for name in sorted(direct_changed) if groups.get(name)},
     )
 
 
@@ -858,20 +891,25 @@ def render_diff_text(diff: PlanDiff) -> str:
                 f"{_risk_of(change)}"
             )
             lines.extend(f"      {places}" for places in _sources_of(change, "->"))
-        for task_id in dag.added_tasks:
-            what = _in_brackets(_renamed_from(dag.renamed_tasks, task_id))
-            lines.append(f"    + task {task_id}{what}{_at(dag.sources, task_id)}")
-        for task_id in dag.removed_tasks:
-            what = _in_brackets(_renamed_to(dag.renamed_tasks, task_id))
-            lines.append(f"    - task {task_id}{what}{_at(dag.sources, task_id)}")
-        for task in dag.modified_tasks:
-            lines.append(f"    ~ task {task.task_id}")
-            for change in task.changes:
-                lines.append(
-                    f"        {change.field}: {_fmt(change.before)} -> {_fmt(change.after)}"
-                    f"{_risk_of(change)}"
-                )
-                lines.extend(f"          {places}" for places in _sources_of(change, "->"))
+        for group, part in _by_group(dag):
+            indent = "    "
+            if group:
+                lines.append(f"    group {group}")
+                indent = "      "
+            for task_id in part.added_tasks:
+                what = _in_brackets(_renamed_from(dag.renamed_tasks, task_id))
+                lines.append(f"{indent}+ task {task_id}{what}{_at(dag.sources, task_id)}")
+            for task_id in part.removed_tasks:
+                what = _in_brackets(_renamed_to(dag.renamed_tasks, task_id))
+                lines.append(f"{indent}- task {task_id}{what}{_at(dag.sources, task_id)}")
+            for task in part.modified_tasks:
+                lines.append(f"{indent}~ task {task.task_id}")
+                for change in task.changes:
+                    lines.append(
+                        f"{indent}    {change.field}: {_fmt(change.before)} -> "
+                        f"{_fmt(change.after)}{_risk_of(change)}"
+                    )
+                    lines.extend(f"{indent}      {places}" for places in _sources_of(change, "->"))
         if dag.downstream_review:
             lines.append("    downstream tasks to review:")
             for item in dag.downstream_review:
@@ -937,25 +975,31 @@ def render_diff_markdown(diff: PlanDiff) -> str:
                 lines.extend(f"  - Source: {places}" for places in _sources_of(change, "→", "`"))
         if dag.added_tasks or dag.removed_tasks or dag.modified_tasks:
             lines.extend(["", "**Direct task changes**", ""])
-            for label, task_ids, renamed in (
-                ("Added", dag.added_tasks, _renamed_from),
-                ("Removed", dag.removed_tasks, _renamed_to),
-            ):
-                for task_id in task_ids:
-                    what = _in_brackets(renamed(dag.renamed_tasks, task_id, "`"))
-                    place = _at(dag.sources, task_id, "`")
-                    lines.append(f"- {label} task `{task_id}`{what}{place}")
-            for task in dag.modified_tasks:
-                changed_fields = ", ".join(f"`{c.field}`" for c in task.changes)
-                lines.append(f"- Modified task `{task.task_id}` ({changed_fields})")
-                for change in task.changes:
-                    lines.append(
-                        f"  - `{change.field}`: `{_fmt(change.before)}` → `{_fmt(change.after)}`"
-                        f"{_risk_of(change, '**')}"
-                    )
-                    lines.extend(
-                        f"    - Source: {places}" for places in _sources_of(change, "→", "`")
-                    )
+            for group, part in _by_group(dag):
+                first_line = len(lines)
+                for label, task_ids, renamed in (
+                    ("Added", part.added_tasks, _renamed_from),
+                    ("Removed", part.removed_tasks, _renamed_to),
+                ):
+                    for task_id in task_ids:
+                        what = _in_brackets(renamed(dag.renamed_tasks, task_id, "`"))
+                        place = _at(dag.sources, task_id, "`")
+                        lines.append(f"- {label} task `{task_id}`{what}{place}")
+                for task in part.modified_tasks:
+                    changed_fields = ", ".join(f"`{c.field}`" for c in task.changes)
+                    lines.append(f"- Modified task `{task.task_id}` ({changed_fields})")
+                    for change in task.changes:
+                        lines.append(
+                            f"  - `{change.field}`: `{_fmt(change.before)}` → `{_fmt(change.after)}`"
+                            f"{_risk_of(change, '**')}"
+                        )
+                        lines.extend(
+                            f"    - Source: {places}" for places in _sources_of(change, "→", "`")
+                        )
+                if group:
+                    # A list inside a list, so that a reader can see what belongs together.
+                    tasks = [f"  {line}" for line in lines[first_line:]]
+                    lines[first_line:] = [f"- Group `{group}`", *tasks]
         if dag.downstream_review:
             lines.extend(["", "**Downstream tasks to review**", ""])
             for item in dag.downstream_review:
@@ -963,6 +1007,26 @@ def render_diff_markdown(diff: PlanDiff) -> str:
                 lines.append(f"- `{item.task_id}` (upstream changed: {origins})")
 
     return "\n".join(lines) + "\n"
+
+
+def _by_group(dag: DagDiff) -> Iterator[tuple[str, DagDiff]]:
+    """Split the changed tasks of a DAG by the group they are in. Those in no group come first."""
+
+    def is_in(group: str, task_id: str) -> bool:
+        return dag.task_groups.get(task_id, "") == group
+
+    for group in sorted({"", *dag.task_groups.values()}):
+        yield (
+            group,
+            replace(
+                dag,
+                added_tasks=tuple(name for name in dag.added_tasks if is_in(group, name)),
+                removed_tasks=tuple(name for name in dag.removed_tasks if is_in(group, name)),
+                modified_tasks=tuple(
+                    task for task in dag.modified_tasks if is_in(group, task.task_id)
+                ),
+            ),
+        )
 
 
 def _risks(diff: PlanDiff, quote: str = "") -> str:

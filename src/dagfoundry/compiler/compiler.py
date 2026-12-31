@@ -8,7 +8,7 @@ from typing import Any
 
 from dagfoundry.compiler.discovery import discover_files
 from dagfoundry.compiler.freeze import build_model, build_source_map
-from dagfoundry.compiler.inheritance import DefaultsLayer, apply_defaults
+from dagfoundry.compiler.inheritance import apply_defaults
 from dagfoundry.compiler.project import PROJECT_FILE, Project, ProjectFinder
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, Severity
 from dagfoundry.core.models import PipelineSpec, SourceMap
@@ -119,16 +119,13 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
         content, source = checked_file.content, checked_file.source
         if source.file in broken or content is None or project.callables is None:
             continue
-        layers = [DefaultsLayer(content.defaults, source)]
-        if project.defaults is not None:
-            layers.insert(0, project.defaults)
-        content, origins = apply_defaults(content, layers)
+        content, origins = apply_defaults(content, source, project.defaults)
         model = build_model(content, catalog)
         pipelines.append(
             CompiledPipeline(
                 file=file,
                 model=model,
-                source_map=build_source_map(model.dag_id, source, origins),
+                source_map=build_source_map(content, source, origins, catalog),
                 callables=project.callables,
                 operations=project.operations,
                 container_runtime=project.container_runtime,

@@ -155,7 +155,7 @@ def test_customer_schedule():
     pipeline.assert_schedule("0 2 * * *")
 ```
 
-`load` fails with every diagnostic if the file has an error. `assert_dependency` checks a direct entry in `needs`.
+`load` fails with every diagnostic if the file has an error. `assert_dependency` checks a direct dependency. A task in a [group](schema.md#task-groups) has the ID that Airflow shows, such as `load.orders`.
 
 ### Review the resolved configuration
 
@@ -170,7 +170,7 @@ $ dagfoundry plan --base-ref main pipelines
 Plan: 0 added, 1 modified, 0 removed, 0 unchanged (1 changed task(s), 0 downstream to review).
 ```
 
-Under each change are the places that introduced it, in the base and in the proposed version. For an inherited value that is the line in the `defaults` block, which can be in `dagfoundry.yaml`. `(not set)` means that no file of that version writes the field. An added or removed DAG or task has its place behind its name. A saved plan has no places.
+Under each change are the places that introduced it, in the base and in the proposed version. For an inherited value that is the line in the `defaults` block, which can be in `dagfoundry.yaml`. `(not set)` means that no file of that version writes the field. An added or removed DAG or task has its place behind its name. The tasks of a [task group](schema.md#task-groups) are listed together under the group. A saved plan has no places.
 
 The base version of every file in the repository goes to a temporary folder, which is deleted afterwards. The report names these files as Git does, such as `main:pipelines/customer.yaml`. Your working tree and the Git index are not changed.
 

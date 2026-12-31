@@ -65,7 +65,7 @@ AIRFLOW_OPERATOR = Operation(
             ParameterType.JSON_MAPPING,
             required=False,
             # DagFoundry gives these to every operator itself.
-            reserved=("dag", "task_id", *TASK_SETTINGS),
+            reserved=("dag", "task_group", "task_id", *TASK_SETTINGS),
             description="The arguments of the constructor of the class, by name.",
         ),
     ),
