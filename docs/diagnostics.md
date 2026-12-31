@@ -35,7 +35,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF204 | Branch that does not match its choices | `choices: [full]` when `full` has no `needs` entry for the branch, or a task that needs the branch and is not one of its choices | Add the missing `needs` entry or [choice](operations.md#choose-which-tasks-run) |
 | DF301 | Unknown operation | `uses: shell.rum@1`, or `uses: shell.run` without a version | Use an operation from the [list](operations.md), with its version |
 | DF302 | Missing parameter | `shell.run@1` without a `command` | Add the parameter under `with` |
-| DF303 | Invalid parameter value | `command: 42` | Use a value of the type that the [operation](operations.md#parameters) expects |
+| DF303 | Invalid parameter value | `command: 42`, or `until` and `delay` in one `time.wait@1` | Use a value of the type that the [operation](operations.md#parameters) expects |
 | DF304 | Unknown parameter | `retry_count` under `with` when the operation has no such parameter | Correct the name, or move the setting to where it belongs |
 | DF305 | Unregistered callable | `callable: clean_ordrs` when the project registered `clean_orders` | Correct the name, or [register](operations.md#register-a-python-callable) the callable |
 | DF306 | Unsupported output reference | `command: {from: extract}`, or `{from: start}` when `start` uses `empty.run@1` | Use an operation that [takes or has an output](schema.md#pass-an-output-to-another-task), or share a table or file |

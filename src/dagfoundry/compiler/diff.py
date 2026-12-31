@@ -32,6 +32,8 @@ from dagfoundry.core.groups import group_of
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
 from dagfoundry.registry.builtin import (
     AIRFLOW_OPERATOR,
+    HTTP_REQUEST,
+    HTTP_WAIT,
     PYTHON_BRANCH,
     PYTHON_OPERATIONS,
     SQL,
@@ -45,6 +47,7 @@ _Locate: TypeAlias = Callable[[str | None, LogicalPath], SourceLocation | None]
 # What a report still shows of a param whose name is sensitive.
 _SHOWN_OF_PARAM = frozenset({"type", "description"})
 _UNREADABLE = "unreadable"
+_HAVE_CHECKS = (HTTP_REQUEST.reference, HTTP_WAIT.reference)
 _USE_CALLABLES = frozenset(operation.reference for operation in PYTHON_OPERATIONS)
 # Starts the name of a change in one of the container settings.
 _SETTING = "container_runtime."
@@ -413,6 +416,9 @@ def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[s
             elif reference in _USE_CALLABLES:
                 name = task["parameters"]["callable"]
                 task["callable_path"] = compiled.callables.import_path(name)
+            elif reference in _HAVE_CHECKS and "check" in task["parameters"]:
+                name = task["parameters"]["check"]
+                task["check_path"] = compiled.callables.import_path(name)
             elif reference == AIRFLOW_OPERATOR.reference:
                 written = task["parameters"]["class"]
                 import_path = compiled.classes.import_path(written)
@@ -463,6 +469,8 @@ def _locator(compiled: CompiledPipeline) -> _Locate:
                 return SourceLocation((compiled.file.parent / query).as_posix())
             case ("callable_path",):
                 return in_project("callables", str(compiled.model_parameter(task_id, "callable")))
+            case ("check_path",):
+                return in_project("callables", str(compiled.model_parameter(task_id, "check")))
             case ("class_path",):
                 return in_project("operators", str(compiled.model_parameter(task_id, "class")))
             case ("operation" | "operation_version",):
@@ -585,6 +593,7 @@ _TASK_FIELDS = (
     "dependencies",
     *TASK_SETTINGS,
     "callable_path",
+    "check_path",
     "class_path",
     "expected_outputs",
 )

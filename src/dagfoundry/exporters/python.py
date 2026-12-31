@@ -21,13 +21,12 @@ from typing import Any
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
 from dagfoundry.core.diagnostics import Diagnostic
-from dagfoundry.core.duration import duration_parts, parse_duration
+from dagfoundry.core.duration import duration_parts
 from dagfoundry.core.groups import find_groups
 from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import (
     AIRFLOW_OPERATOR,
-    DAG_TRIGGER,
-    DAG_WAIT,
+    BUILTIN_OPERATIONS,
     EMPTY,
     PYTHON_BRANCH,
     PYTHON_CALLABLE,
@@ -36,7 +35,8 @@ from dagfoundry.registry.builtin import (
     SHELL,
     SQL,
 )
-from dagfoundry.registry.operations import Operation
+from dagfoundry.registry.calls import OPERATOR_CALLS, CallableName, PodResources
+from dagfoundry.registry.operations import Operation, ParameterType
 
 MANIFEST_VERSION = 1
 _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -46,16 +46,22 @@ _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 BASH_TEMPLATE_ENDINGS = (".sh", ".bash")
 SQL_TEMPLATE_ENDINGS = (".sql", ".json")
 
-# Where the Airflow providers have the operator of each operation, and its name.
+# The operators of the operations that `registry.calls` does not describe.
 _OPERATOR_CLASSES = {
-    EMPTY.reference: ("standard.operators.empty", "EmptyOperator"),
-    SHELL.reference: ("standard.operators.bash", "BashOperator"),
-    SQL.reference: ("common.sql.operators.sql", "SQLExecuteQueryOperator"),
-    PYTHON_CALLABLE.reference: ("standard.operators.python", "PythonOperator"),
-    PYTHON_BRANCH.reference: ("standard.operators.python", "BranchPythonOperator"),
-    PYTHON_SHORT_CIRCUIT.reference: ("standard.operators.python", "ShortCircuitOperator"),
-    DAG_TRIGGER.reference: ("standard.operators.trigger_dagrun", "TriggerDagRunOperator"),
-    DAG_WAIT.reference: ("standard.sensors.external_task", "ExternalTaskSensor"),
+    EMPTY.reference: "airflow.providers.standard.operators.empty.EmptyOperator",
+    SHELL.reference: "airflow.providers.standard.operators.bash.BashOperator",
+    SQL.reference: "airflow.providers.common.sql.operators.sql.SQLExecuteQueryOperator",
+    PYTHON_CALLABLE.reference: "airflow.providers.standard.operators.python.PythonOperator",
+    PYTHON_BRANCH.reference: "airflow.providers.standard.operators.python.BranchPythonOperator",
+    PYTHON_SHORT_CIRCUIT.reference: (
+        "airflow.providers.standard.operators.python.ShortCircuitOperator"
+    ),
+}
+# Every built-in operation except the one whose class the task names.
+_OPERATORS = {
+    operation.reference: operation
+    for operation in BUILTIN_OPERATIONS
+    if operation is not AIRFLOW_OPERATOR
 }
 _USE_CALLABLES = frozenset(operation.reference for operation in PYTHON_OPERATIONS)
 
@@ -257,11 +263,15 @@ def render_python_dag(
     has_duration = pipeline.dagrun_timeout is not None or any(
         isinstance(value, timedelta) for task in ordered_tasks for value in task.settings.values()
     )
-    has_duration = has_duration or any(
-        _reference(task) == DAG_WAIT.reference
-        and not {"offset", "timeout"}.isdisjoint(name for name, _ in task.parameters.fields)
+    calls = {
+        task.task_id: OPERATOR_CALLS[_reference(task)](
+            {name: thaw_value(value) for name, value in task.parameters.fields}
+        )
         for task in ordered_tasks
-    )
+        if _reference(task) in OPERATOR_CALLS
+    }
+    call_arguments = [value for call in calls.values() for value in call.arguments.values()]
+    has_duration = has_duration or any(isinstance(value, timedelta) for value in call_arguments)
 
     deps: set[str] = {"apache-airflow"}
     imports: list[str] = [
@@ -289,14 +299,18 @@ def render_python_dag(
     for task in ordered_tasks:
         op_ref = f"{task.operation}@{task.operation_version}"
         key = (task.operation, task.operation_version)
-        if op_ref in _OPERATOR_CLASSES:
+        if op_ref in _OPERATORS:
             used_builtins.add(op_ref)
-            if op_ref in _USE_CALLABLES:
-                params = {k: thaw_value(v) for k, v in task.parameters.fields}
-                cname = str(params["callable"])
-                # Without arguments there is nothing to check.
-                checks_arguments = checks_arguments or bool(params.get("arguments"))
-                if cname not in callable_aliases:
+            params = {k: thaw_value(v) for k, v in task.parameters.fields}
+            # Without arguments there is nothing to check.
+            checks_arguments = checks_arguments or bool(
+                op_ref in _USE_CALLABLES and params.get("arguments")
+            )
+            for parameter in _OPERATORS[op_ref].parameters:
+                if parameter.type is not ParameterType.CALLABLE_NAME:
+                    continue
+                cname = str(params.get(parameter.name, ""))
+                if cname and cname not in callable_aliases:
                     import_path = compiled.callables.import_path(cname)
                     mod_name, _, attr_name = import_path.partition(":")
                     alias = f"_callable_{_safe_identifier(cname)}"
@@ -317,11 +331,17 @@ def render_python_dag(
                 "which cannot be exported."
             )
 
+    class_paths = {_OPERATOR_CLASSES[op_ref] for op_ref in used_builtins & _OPERATOR_CLASSES.keys()}
+    class_paths |= {call.import_path for call in calls.values()}
+    for class_path in class_paths:
+        module, _, class_name = class_path.rpartition(".")
+        provider_imports.append(f"from {module} import {class_name}")
+    if any(isinstance(value, PodResources) for value in call_arguments):
+        provider_imports.append("from kubernetes.client import models as k8s")
     for op_ref in used_builtins:
-        module, class_name = _OPERATOR_CLASSES[op_ref]
-        provider_imports.append(f"from airflow.providers.{module} import {class_name}")
-        provider = module.partition(".operators")[0].partition(".sensors")[0].replace(".", "-")
-        deps.add(f"apache-airflow-providers-{provider}")
+        provider = _OPERATORS[op_ref].provider
+        if provider is not None:
+            deps.add(provider.requirement)
 
     container_image: str | None = None
     if has_container_task:
@@ -594,7 +614,7 @@ def _render_task(
         if arguments:
             op_kwargs = f"_check_arguments({task.task_id!r}, {cname!r}, {function}, {op_kwargs})"
         return [
-            f"    {var} = {_OPERATOR_CLASSES[op_ref][1]}(",
+            f"    {var} = {_OPERATOR_CLASSES[op_ref].rpartition('.')[2]}(",
             *task_id,
             f"        python_callable={function},",
             f"        op_kwargs={op_kwargs},",
@@ -603,41 +623,15 @@ def _render_task(
             "    )",
         ]
 
-    if op_ref == DAG_TRIGGER.reference:
+    if op_ref in OPERATOR_CALLS:
+        call = OPERATOR_CALLS[op_ref](params)
         return [
-            f"    {var} = TriggerDagRunOperator(",
+            f"    {var} = {call.import_path.rpartition('.')[2]}(",
             *task_id,
-            f"        trigger_dag_id={params['dag']!r},",
             *(
-                [f"        conf={_value_expr(params['conf'], var_names)},"]
-                if "conf" in params
-                else []
+                f"        {name}={_value_expr(value, var_names, callable_aliases)},"
+                for name, value in call.arguments.items()
             ),
-            *(["        wait_for_completion=True,"] if params.get("wait_for_completion") else []),
-            *settings_args,
-            "    )",
-        ]
-
-    if op_ref == DAG_WAIT.reference:
-        # The Airflow adapter explains the states and the mode.
-        states = ["        failed_states=['failed'],"]
-        if "task" in params:
-            states = [
-                f"        external_task_id={params['task']!r},",
-                "        failed_states=['failed', 'upstream_failed'],",
-                "        skipped_states=['skipped'],",
-            ]
-        return [
-            f"    {var} = ExternalTaskSensor(",
-            *task_id,
-            f"        external_dag_id={params['dag']!r},",
-            *states,
-            *(
-                f"        {argument}={_setting_expr(parse_duration(str(params[name])))},"
-                for name, argument in (("offset", "execution_delta"), ("timeout", "timeout"))
-                if name in params
-            ),
-            "        mode='reschedule',",
             *settings_args,
             "    )",
         ]
@@ -780,17 +774,26 @@ def _reference(task: TaskSpec) -> str:
     return f"{task.operation}@{task.operation_version}"
 
 
-def _value_expr(value: object, var_names: Mapping[str, str]) -> str:
+def _value_expr(
+    value: object, var_names: Mapping[str, str], callable_aliases: Mapping[str, str] = {}
+) -> str:
     """Render a value as `repr` does, with the output of a task for each reference to one."""
     if isinstance(value, OutputRef):
         output = f"{var_names[value.producer]}.output"
         return output if value.output is None else f"{output}[{value.output!r}]"
+    if isinstance(value, CallableName):
+        return callable_aliases[value.name]
+    if isinstance(value, PodResources):
+        return (
+            f"k8s.V1ResourceRequirements(requests={_value_expr(value.requests, var_names)}, "
+            f"limits={_value_expr(value.limits, var_names)})"
+        )
     if isinstance(value, dict):
         items = (f"{name!r}: {_value_expr(item, var_names)}" for name, item in value.items())
         return "{" + ", ".join(items) + "}"
     if isinstance(value, list):
         return f"[{', '.join(_value_expr(item, var_names) for item in value)}]"
-    return repr(value)
+    return _setting_expr(value)
 
 
 def _ordered_tasks(tasks: tuple[TaskSpec, ...]) -> list[TaskSpec]:

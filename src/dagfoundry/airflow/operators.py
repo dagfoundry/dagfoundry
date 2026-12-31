@@ -19,17 +19,13 @@ from airflow.providers.standard.operators.python import (
     PythonOperator,
     ShortCircuitOperator,
 )
-from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
-from airflow.providers.standard.sensors.external_task import ExternalTaskSensor
 from airflow.sdk import DAG, BaseOperator, TaskGroup, XComArg
 
 from dagfoundry.airflow.docker import create_container_operator
-from dagfoundry.core.duration import parse_duration
 from dagfoundry.core.models import OutputRef, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import (
     AIRFLOW_OPERATOR,
-    DAG_TRIGGER,
-    DAG_WAIT,
+    BUILTIN_OPERATIONS,
     EMPTY,
     PYTHON_BRANCH,
     PYTHON_CALLABLE,
@@ -37,6 +33,7 @@ from dagfoundry.registry.builtin import (
     SHELL,
     SQL,
 )
+from dagfoundry.registry.calls import OPERATOR_CALLS, CallableName, PodResources
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 
 
@@ -98,33 +95,31 @@ def _python_callable(
     )
 
 
-def _trigger(task: AdapterInput) -> BaseOperator:
-    return TriggerDagRunOperator(
-        trigger_dag_id=task.parameters["dag"],
-        conf=task.parameters.get("conf"),
-        wait_for_completion=task.parameters.get("wait_for_completion", False),
-        **task.common,
-    )
+def _described_call(task: AdapterInput, operation: Operation) -> BaseOperator:
+    """Create the operator that `registry.calls` describes for an operation."""
+    call = OPERATOR_CALLS[operation.reference](task.parameters)
+    module, _, name = call.import_path.rpartition(".")
+    assert operation.provider is not None
+    # The import is here because a deployment without such tasks may not have the provider.
+    try:
+        operator_class = getattr(import_module(module), name)
+    except (ImportError, AttributeError) as error:
+        raise DagBuildError(
+            f'{task.label} needs the package "{operation.provider.requirement}". {_describe(error)}'
+        ) from error
+    arguments = {name: _native(task, value) for name, value in call.arguments.items()}
+    operator: BaseOperator = operator_class(**arguments, **task.common)
+    return operator
 
 
-def _wait(task: AdapterInput) -> BaseOperator:
-    awaited = task.parameters.get("task")
-    durations = {
-        argument: parse_duration(task.parameters[name])
-        for name, argument in (("offset", "execution_delta"), ("timeout", "timeout"))
-        if name in task.parameters
-    }
-    arguments: dict[str, Any] = {**durations, **task.common}
-    return ExternalTaskSensor(
-        external_dag_id=task.parameters["dag"],
-        external_task_id=awaited,
-        # Without these states, Airflow waits until the timeout for a success that cannot come.
-        failed_states=["failed"] if awaited is None else ["failed", "upstream_failed"],
-        skipped_states=[] if awaited is None else ["skipped"],
-        # The task takes no place on a worker between two looks at the other DAG.
-        mode="reschedule",
-        **arguments,
-    )
+def _native(task: AdapterInput, value: object) -> object:
+    """Return an argument as the operator takes it."""
+    if isinstance(value, CallableName):
+        return _load_callable(task, value.name)
+    if isinstance(value, PodResources):
+        models = import_module("kubernetes.client.models")
+        return models.V1ResourceRequirements(requests=value.requests, limits=value.limits)
+    return value
 
 
 def _airflow_operator(task: AdapterInput) -> BaseOperator:
@@ -184,8 +179,11 @@ ADAPTERS: Mapping[tuple[str, int], Callable[[AdapterInput], BaseOperator]] = {
     (PYTHON_SHORT_CIRCUIT.id, PYTHON_SHORT_CIRCUIT.version): partial(
         _python_callable, operator_class=ShortCircuitOperator
     ),
-    (DAG_TRIGGER.id, DAG_TRIGGER.version): _trigger,
-    (DAG_WAIT.id, DAG_WAIT.version): _wait,
+    **{
+        (operation.id, operation.version): partial(_described_call, operation=operation)
+        for operation in BUILTIN_OPERATIONS
+        if operation.reference in OPERATOR_CALLS
+    },
     (AIRFLOW_OPERATOR.id, AIRFLOW_OPERATOR.version): _airflow_operator,
 }
 

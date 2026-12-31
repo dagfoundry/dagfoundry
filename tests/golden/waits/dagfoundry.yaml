@@ -1,0 +1,3 @@
+version: 1
+callables:
+  has_rows: wait_jobs:has_rows

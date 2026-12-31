@@ -683,6 +683,11 @@
                 "python.short_circuit@1",
                 "dag.trigger@1",
                 "dag.wait@1",
+                "file.wait@1",
+                "time.wait@1",
+                "http.request@1",
+                "http.wait@1",
+                "kubernetes.pod@1",
                 "airflow.operator@1"
               ]
             },
@@ -1034,15 +1039,578 @@
                     "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
                     "description": "How much earlier the logical date of the other run is, such as 1h. Without it, both runs have the same logical date."
                   },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "reschedule",
+                      "poke"
+                    ],
+                    "description": "With reschedule, which is the default, the task takes no worker between two checks. With poke it keeps its worker, which suits a check every few seconds."
+                  },
+                  "poke_interval": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "The time between two checks, such as 5m. The default is 1m."
+                  },
                   "timeout": {
                     "type": "string",
                     "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
                     "description": "How long to wait before the task fails, such as 2h. Without it, the setting of the Airflow deployment applies, which is 7 days by default."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
                   }
                 },
                 "additionalProperties": false,
                 "required": [
                   "dag"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "file.wait@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "file.wait@1",
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "from"
+                        ]
+                      }
+                    ],
+                    "description": "The file or folder to wait for, which can have wildcards such as *. A relative path starts at the folder of the connection."
+                  },
+                  "connection": {
+                    "type": "string",
+                    "description": "The Airflow connection ID. The default is fs_default."
+                  },
+                  "recursive": {
+                    "type": "boolean",
+                    "description": "Whether ** in the path also looks in folders inside folders. The default is false."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "reschedule",
+                      "poke"
+                    ],
+                    "description": "With reschedule, which is the default, the task takes no worker between two checks. With poke it keeps its worker, which suits a check every few seconds."
+                  },
+                  "poke_interval": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "The time between two checks, such as 5m. The default is 1m."
+                  },
+                  "timeout": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long to wait before the task fails, such as 2h. Without it, the setting of the Airflow deployment applies, which is 7 days by default."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "path"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "time.wait@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "time.wait@1",
+                "type": "object",
+                "properties": {
+                  "until": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "from"
+                        ]
+                      }
+                    ],
+                    "description": "The date and time to wait for, such as '2026-01-01T08:00:00+00:00', or a template that gives one."
+                  },
+                  "delay": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long to wait after the end of the data interval of the run, or after the time that the run was due if it has none."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "reschedule",
+                      "poke"
+                    ],
+                    "description": "With reschedule, which is the default, the task takes no worker between two checks. With poke it keeps its worker, which suits a check every few seconds."
+                  },
+                  "poke_interval": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "The time between two checks, such as 5m. The default is 1m."
+                  },
+                  "timeout": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long to wait before the task fails, such as 2h. Without it, the setting of the Airflow deployment applies, which is 7 days by default."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "http.request@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "http.request@1",
+                "type": "object",
+                "properties": {
+                  "endpoint": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "from"
+                        ]
+                      }
+                    ],
+                    "description": "The part of the URL after the address in the connection."
+                  },
+                  "connection": {
+                    "type": "string",
+                    "description": "The Airflow connection ID. The default is http_default."
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "GET",
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE",
+                      "HEAD"
+                    ],
+                    "description": "The HTTP method. The default is GET."
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "output": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "from"
+                          ]
+                        }
+                      ]
+                    },
+                    "description": "The HTTP headers, by name."
+                  },
+                  "data": {
+                    "type": "object",
+                    "description": "The values to send, by name. They go in the URL of a GET request, and in a form otherwise."
+                  },
+                  "body": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "from"
+                        ]
+                      }
+                    ],
+                    "description": "The text to send, such as JSON. It needs a method such as POST."
+                  },
+                  "check": {
+                    "type": "string",
+                    "description": "The name of a callable in dagfoundry.yaml that takes the response. The task fails if it returns False."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "http.wait@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "http.wait@1",
+                "type": "object",
+                "properties": {
+                  "endpoint": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "from"
+                        ]
+                      }
+                    ],
+                    "description": "The part of the URL after the address in the connection."
+                  },
+                  "connection": {
+                    "type": "string",
+                    "description": "The Airflow connection ID. The default is http_default."
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "output": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "from"
+                          ]
+                        }
+                      ]
+                    },
+                    "description": "The HTTP headers, by name."
+                  },
+                  "query": {
+                    "type": "object",
+                    "description": "The values to send in the URL, by name."
+                  },
+                  "check": {
+                    "type": "string",
+                    "description": "The name of a callable in dagfoundry.yaml that takes the response. The task waits until it returns True."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "reschedule",
+                      "poke"
+                    ],
+                    "description": "With reschedule, which is the default, the task takes no worker between two checks. With poke it keeps its worker, which suits a check every few seconds."
+                  },
+                  "poke_interval": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "The time between two checks, such as 5m. The default is 1m."
+                  },
+                  "timeout": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long to wait before the task fails, such as 2h. Without it, the setting of the Airflow deployment applies, which is 7 days by default."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "endpoint"
+                ]
+              },
+              "bindings": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "uses": {
+                "const": "kubernetes.pod@1"
+              }
+            },
+            "required": [
+              "uses"
+            ]
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "title": "kubernetes.pod@1",
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "description": "The container image to run."
+                  },
+                  "command": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "output": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "from"
+                          ]
+                        }
+                      ]
+                    },
+                    "description": "The program and its first arguments. Without it, the entrypoint of the image runs."
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "output": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "from"
+                          ]
+                        }
+                      ]
+                    },
+                    "description": "The arguments of the program. Without it, those of the image apply."
+                  },
+                  "env": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "The environment variables, by name."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The start of the name of the pod. The default is the ID of the task."
+                  },
+                  "namespace": {
+                    "type": "string",
+                    "description": "The namespace of the pod. Without it, the one of the connection applies."
+                  },
+                  "service_account": {
+                    "type": "string",
+                    "description": "The name of the service account of the pod."
+                  },
+                  "requests": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "The resources that the pod needs, such as {cpu: 500m, memory: 1Gi}."
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "The most resources that the pod can take, such as {memory: 2Gi}."
+                  },
+                  "connection": {
+                    "type": "string",
+                    "description": "The Airflow connection ID. The default is kubernetes_default."
+                  },
+                  "startup_timeout": {
+                    "type": "string",
+                    "pattern": "^(?:(?=\\d)(?:(?:\\d+)w)?(?:(?:\\d+)d)?(?:(?:\\d+)h)?(?:(?:\\d+)m)?(?:(?:\\d+)s)?|P(?=[\\dT])(?:(?:\\d+)W)?(?:(?:\\d+)D)?(?:T(?=\\d)(?:(?:\\d+)H)?(?:(?:\\d+)M)?(?:(?:\\d+)S)?)?)$",
+                    "description": "How long the pod can take to start, such as 5m. The default is 2m."
+                  },
+                  "deferrable": {
+                    "type": "boolean",
+                    "description": "Whether the triggerer of Airflow waits in place of a worker. Without it, the setting of the deployment applies."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "image"
                 ]
               },
               "bindings": {

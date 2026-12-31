@@ -233,6 +233,14 @@ def _parameter(parameter: Parameter, project: Project | None) -> JsonSchemaValue
         schema = {"type": "object"}
         if parameter.reserved:
             schema["propertyNames"] = {"not": {"enum": list(parameter.reserved)}}
+    elif parameter.type is ParameterType.STRING_MAPPING:
+        schema = {"type": "object", "additionalProperties": _text(parameter)}
+    elif parameter.type is ParameterType.STRING_LIST:
+        schema = {"type": "array", "items": _text(parameter)}
+    elif parameter.type is ParameterType.OPTION:
+        schema = {"type": "string", "enum": list(parameter.options)}
+    elif parameter.type in (ParameterType.STRING, ParameterType.MOMENT):
+        schema = _text(parameter)
     elif parameter.type is ParameterType.BOOLEAN:
         schema = {"type": "boolean"}
     elif parameter.type is ParameterType.DURATION:
@@ -251,6 +259,14 @@ def _parameter(parameter: Parameter, project: Project | None) -> JsonSchemaValue
     if parameter.description:
         schema["description"] = parameter.description
     return schema
+
+
+def _text(parameter: Parameter) -> JsonSchemaValue:
+    """Describe a text, which an output of another task can replace if the parameter takes one."""
+    text = {"type": "string"}
+    if not parameter.accepts_outputs:
+        return text
+    return {"anyOf": [text, _object({"from": text, "output": text}, ["from"])]}
 
 
 def _port(port: PortSpec) -> JsonSchemaValue:

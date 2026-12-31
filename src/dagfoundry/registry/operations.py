@@ -5,7 +5,7 @@ import math
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Literal
 
@@ -27,6 +27,12 @@ class ParameterType(Enum):
     DURATION = "duration"
     # Tasks or groups of the same file, by the names that `needs` has for them.
     TASK_NAMES = "list of task names"
+    # One of the `options` of the parameter.
+    OPTION = "option"
+    STRING_LIST = "list of strings"
+    STRING_MAPPING = "mapping of strings"
+    # A date and time, or a template that gives one.
+    MOMENT = "date and time"
 
 
 @dataclass(frozen=True)
@@ -38,10 +44,25 @@ class Parameter:
     required: bool = True
     # The keys that a mapping cannot have, because DagFoundry sets them.
     reserved: tuple[str, ...] = ()
-    # Whether the values in a mapping can be outputs of other tasks.
+    # Whether an output of another task can take the place of the text, or of a value in the list
+    # or the mapping.
     accepts_outputs: bool = False
+    # The only values that it accepts, if there is such a list.
+    options: tuple[str, ...] = ()
+    # An option of another parameter that this one cannot go with.
+    excluded_by: "ExcludingOption | None" = None
     # What it means, for an editor to show.
     description: str | None = None
+
+
+@dataclass(frozen=True)
+class ExcludingOption:
+    """The options of a parameter with which another parameter would have no effect."""
+
+    parameter: str
+    options: tuple[str, ...]
+    # What applies when a task does not give the parameter.
+    default: str
 
 
 @dataclass(frozen=True)
@@ -52,6 +73,21 @@ class PortSpec:
     port_type: str
     required: bool = True
     is_list: bool = False
+
+
+@dataclass(frozen=True)
+class Provider:
+    """An Airflow provider package, with the versions that an adapter is written for."""
+
+    package: str
+    # The version of the first test matrix, and the next major version.
+    minimum: str
+    below: str
+
+    @property
+    def requirement(self) -> str:
+        """The package and its versions in the form that pip reads."""
+        return f"{self.package}>={self.minimum},<{self.below}"
 
 
 @dataclass(frozen=True)
@@ -68,6 +104,12 @@ class Operation:
     arguments_schema: Mapping[str, Any] | None = None
     # Whether another task can take what a run of this operation returns.
     returns_value: bool = False
+    # Whether that can be a mapping, whose values another task can take by name.
+    names_outputs: bool = True
+    # The package that has the Airflow operator.
+    provider: Provider | None = None
+    # Parameters that exclude each other. One of them is required if the second value is true.
+    alternatives: tuple[tuple[str, str], bool] | None = None
 
     @property
     def reference(self) -> str:
@@ -121,6 +163,9 @@ def find_operation(uses: str, catalog: Collection[Operation]) -> Operation | Ref
     return ReferenceProblem(ReferenceProblemKind.UNKNOWN_OPERATION, uses, everything)
 
 
+_TEXTS = (ParameterType.STRING, ParameterType.MOMENT)
+
+
 def is_output_reference(value: object) -> bool:
     """Say whether a value has the form `{from: extract}` or `{from: extract, output: key}`."""
     return isinstance(value, dict) and "from" in value and value.keys() <= {"from", "output"}
@@ -147,9 +192,13 @@ def find_output_references(
 
     for parameter in operation.parameters:
         value = values.get(parameter.name)
-        # The mapping itself cannot be one, because each value in it needs a name.
-        if parameter.accepts_outputs and not is_output_reference(value):
+        if not parameter.accepts_outputs:
+            continue
+        if not isinstance(value, dict) or not is_output_reference(value):
             yield from find(value, (parameter.name,))
+        # A mapping or a list cannot be one itself, because each value in it needs a place.
+        elif parameter.type in _TEXTS:
+            yield (parameter.name,), value
 
 
 class CallableRegistry:
@@ -233,6 +282,10 @@ class ParameterProblemKind(Enum):
     UNLISTED_CLASS = "unlisted class"
     RESERVED_ARGUMENT = "reserved argument"
     INVALID_DURATION = "invalid duration"
+    INVALID_MOMENT = "invalid date and time"
+    INVALID_OPTION = "invalid option"
+    CONFLICTING_PARAMETER = "conflicting parameter"
+    EXCLUDED_BY_OPTION = "excluded by an option"
 
 
 @dataclass(frozen=True)
@@ -284,6 +337,27 @@ def _parameter_problems(
     for parameter in operation.parameters:
         if parameter.required and parameter.name not in values:
             yield ParameterProblem(ParameterProblemKind.MISSING_PARAMETER, (parameter.name,))
+        rule = parameter.excluded_by
+        if rule is not None and parameter.name in values:
+            option = values.get(rule.parameter, rule.default)
+            if option in rule.options:
+                yield ParameterProblem(
+                    ParameterProblemKind.EXCLUDED_BY_OPTION,
+                    (parameter.name,),
+                    expected=rule.parameter,
+                    found=option,
+                )
+    if operation.alternatives is not None:
+        names, one_is_required = operation.alternatives
+        given = [name for name in values if name in names]
+        if len(given) > 1:
+            yield ParameterProblem(
+                ParameterProblemKind.CONFLICTING_PARAMETER, (given[1],), found=given[0]
+            )
+        elif one_is_required and not given:
+            yield ParameterProblem(
+                ParameterProblemKind.MISSING_PARAMETER, (names[0],), known_names=names
+            )
 
 
 def _value_problems(
@@ -310,8 +384,38 @@ def _value_problems(
             for index, name in enumerate(value):
                 if not isinstance(name, str):
                     yield _wrong_type((*path, index), "string", type_name(name))
+    elif parameter.type is ParameterType.STRING_LIST:
+        if not isinstance(value, list):
+            yield _wrong_type(path, parameter.type.value, type_name(value))
+        else:
+            for index, item in enumerate(value):
+                if not isinstance(item, str):
+                    yield _wrong_type((*path, index), "string", type_name(item))
+    elif parameter.type is ParameterType.STRING_MAPPING:
+        if not isinstance(value, dict):
+            yield _wrong_type(path, "mapping", type_name(value))
+        else:
+            for name, item in value.items():
+                if not isinstance(name, str):
+                    yield _wrong_key(path, name)
+                elif not isinstance(item, str):
+                    yield _wrong_type((*path, name), "string", type_name(item))
     elif not isinstance(value, str):
-        yield _wrong_type(path, parameter.type.value, type_name(value))
+        # YAML reads some of these from plain text, so it only takes quotes to get one.
+        needs_text = parameter.type in (ParameterType.OPTION, ParameterType.MOMENT)
+        expected = "string" if needs_text else parameter.type.value
+        yield _wrong_type(path, expected, type_name(value))
+    elif parameter.type is ParameterType.OPTION:
+        if value not in parameter.options:
+            yield ParameterProblem(
+                ParameterProblemKind.INVALID_OPTION,
+                path,
+                found=value,
+                known_names=parameter.options,
+            )
+    elif parameter.type is ParameterType.MOMENT:
+        if not _is_moment(value):
+            yield ParameterProblem(ParameterProblemKind.INVALID_MOMENT, path, found=value)
     elif parameter.type is ParameterType.DURATION:
         if not _is_usable_duration(value):
             yield ParameterProblem(ParameterProblemKind.INVALID_DURATION, path, found=value)
@@ -333,6 +437,28 @@ def _value_problems(
             found=value,
             known_names=classes.known_names(),
         )
+
+
+_MOMENT = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})", re.ASCII
+)
+
+
+def _is_moment(text: str) -> bool:
+    """Say whether a text is a date and time with an offset, or a template.
+
+    Airflow reads a time without an offset in the time zone of the deployment, and not in the one of
+    the pipeline.
+    """
+    if "{{" in text or "{%" in text:
+        return True  # A template has its value only in a run.
+    if _MOMENT.fullmatch(text) is None:
+        return False
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_usable_duration(text: str) -> bool:

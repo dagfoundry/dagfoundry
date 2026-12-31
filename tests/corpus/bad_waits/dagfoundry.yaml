@@ -1,0 +1,3 @@
+version: 1
+callables:
+  has_rows: jobs:has_rows

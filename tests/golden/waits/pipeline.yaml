@@ -1,0 +1,56 @@
+version: 1
+pipeline: {name: waits, schedule: "0 6 * * *", start_date: "2026-01-01"}
+tasks:
+  wait_for_file:
+    uses: file.wait@1
+    with:
+      path: "orders/{{ ds }}/*.csv"
+      connection: landing
+      poke_interval: 5m
+      timeout: 2h
+  wait_for_opening:
+    uses: time.wait@1
+    with: {until: "{{ data_interval_end.replace(hour=8) }}", mode: poke}
+  wait_for_night:
+    uses: time.wait@1
+    with: {until: "2026-01-01T20:00:00+00:00", deferrable: true}
+  let_data_settle:
+    uses: time.wait@1
+    with: {delay: 15m, deferrable: true}
+  wait_for_api:
+    uses: http.wait@1
+    with:
+      endpoint: health
+      connection: orders_api
+      query: {day: "{{ ds }}"}
+      check: has_rows
+      timeout: 30m
+  fetch:
+    uses: http.request@1
+    with:
+      endpoint: "orders/{{ ds }}"
+      connection: orders_api
+      headers: {Accept: application/json}
+      check: has_rows
+    needs: [wait_for_file, wait_for_api]
+  send:
+    uses: http.request@1
+    with:
+      endpoint: reports
+      method: POST
+      headers: {Content-Type: application/json}
+      body: {from: fetch}
+  transform:
+    uses: kubernetes.pod@1
+    with:
+      image: registry.example.com/transform:1.4.0
+      command: [python, -m, transform]
+      args: [--orders, {from: fetch}]
+      env: {DAY: "{{ ds }}"}
+      name: transform-orders
+      namespace: data
+      service_account: transform
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {memory: 2Gi}
+      startup_timeout: 5m
+      deferrable: true

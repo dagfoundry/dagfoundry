@@ -1,0 +1,157 @@
+{
+  "plan_version": 1,
+  "pipelines": [
+    {
+      "dag_id": "waits",
+      "schedule": "0 6 * * *",
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "fetch",
+          "operation": "http.request",
+          "operation_version": 1,
+          "parameters": {
+            "check": "has_rows",
+            "connection": "orders_api",
+            "endpoint": "orders/{{ ds }}",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "dependencies": [
+            "wait_for_api",
+            "wait_for_file"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "let_data_settle",
+          "operation": "time.wait",
+          "operation_version": 1,
+          "parameters": {
+            "deferrable": true,
+            "delay": "15m"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "send",
+          "operation": "http.request",
+          "operation_version": 1,
+          "parameters": {
+            "body": {
+              "$output_ref": {
+                "from": "fetch"
+              }
+            },
+            "endpoint": "reports",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "method": "POST"
+          },
+          "dependencies": [
+            "fetch"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "transform",
+          "operation": "kubernetes.pod",
+          "operation_version": 1,
+          "parameters": {
+            "args": [
+              "--orders",
+              {
+                "$output_ref": {
+                  "from": "fetch"
+                }
+              }
+            ],
+            "command": [
+              "python",
+              "-m",
+              "transform"
+            ],
+            "deferrable": true,
+            "env": {
+              "DAY": "{{ ds }}"
+            },
+            "image": "registry.example.com/transform:1.4.0",
+            "limits": {
+              "memory": "2Gi"
+            },
+            "name": "transform-orders",
+            "namespace": "data",
+            "requests": {
+              "cpu": "500m",
+              "memory": "1Gi"
+            },
+            "service_account": "transform",
+            "startup_timeout": "5m"
+          },
+          "dependencies": [
+            "fetch"
+          ],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_api",
+          "operation": "http.wait",
+          "operation_version": 1,
+          "parameters": {
+            "check": "has_rows",
+            "connection": "orders_api",
+            "endpoint": "health",
+            "query": {
+              "day": "{{ ds }}"
+            },
+            "timeout": "30m"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_file",
+          "operation": "file.wait",
+          "operation_version": 1,
+          "parameters": {
+            "connection": "landing",
+            "path": "orders/{{ ds }}/*.csv",
+            "poke_interval": "5m",
+            "timeout": "2h"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_night",
+          "operation": "time.wait",
+          "operation_version": 1,
+          "parameters": {
+            "deferrable": true,
+            "until": "2026-01-01T20:00:00+00:00"
+          },
+          "dependencies": [],
+          "retries": null
+        },
+        {
+          "task_id": "wait_for_opening",
+          "operation": "time.wait",
+          "operation_version": 1,
+          "parameters": {
+            "mode": "poke",
+            "until": "{{ data_interval_end.replace(hour=8) }}"
+          },
+          "dependencies": [],
+          "retries": null
+        }
+      ]
+    }
+  ]
+}
