@@ -15,6 +15,11 @@ _ISO = re.compile(
     re.ASCII,
 )
 
+# The same two forms for JSON Schema, whose patterns have no named groups.
+DURATION_PATTERN = (
+    "^(?:" + "|".join(re.sub(r"\?P<\w+>", "?:", form.pattern) for form in (_SHORT, _ISO)) + ")$"
+)
+
 
 def parse_duration(text: str) -> timedelta | None:
     """Read a duration such as "1h30m" or "PT1H30M". Return None if the text is not one.

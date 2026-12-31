@@ -2,7 +2,7 @@
 
 [Project index](../README.md) · [Plan](plan.md) · [Architecture](architecture.md) · [Authoring](authoring.md)
 
-This page lists every field that a pipeline file and the project file can contain in v0.1. Before the 1.0 release the schema can change between minor releases, as described in [Schema stability before 1.0](plan.md#schema-stability-before-10).
+This page lists every field that a pipeline file and the project file can contain in v0.1. An editor can [complete and check them](authoring.md#complete-and-check-files-in-an-editor) while you type. Before the 1.0 release the schema can change between minor releases, as described in [Schema stability before 1.0](plan.md#schema-stability-before-10).
 
 ## A complete file
 

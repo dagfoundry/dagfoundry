@@ -30,6 +30,12 @@ class Project:
     redaction: Redaction = field(default_factory=Redaction)
 
 
+def read_project(folder: Path) -> tuple[Project, tuple[Diagnostic, ...]]:
+    """Return the project of the files in a folder, and the problems in its project file."""
+    collector = DiagnosticCollector()
+    return ProjectFinder(collector).project_of(folder / PROJECT_FILE), collector.diagnostics
+
+
 class ProjectFinder:
     """Finds the project of each pipeline file, and reads each project file once."""
 
