@@ -592,6 +592,8 @@ _TASK_FIELDS = (
     "bindings",
     "dependencies",
     *TASK_SETTINGS,
+    "inlets",
+    "outlets",
     "callable_path",
     "check_path",
     "class_path",

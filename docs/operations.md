@@ -309,7 +309,7 @@ tasks:
 
 Offline, DagFoundry checks that `class` is written like an import path and that `arguments` holds plain values. It does not import the class, so only Airflow can find a wrong class name or argument.
 
-- Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `task_id`, `task_group` and `dag`, because DagFoundry sets them.
+- Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `inlets` and `outlets`, which list [assets](schema.md#assets) on the task. `task_id`, `task_group` and `dag` are errors too, because DagFoundry sets them.
 - The arguments reach the class unchanged. The class decides which of them are templates.
 - The [output of another task](schema.md#pass-an-output-to-another-task) works only in an argument that the class lists in its `template_fields`. Airflow fills in no others.
 - An argument that must be a Python object, such as a function, cannot be written.

@@ -9,6 +9,7 @@ from dagfoundry.core.diagnostics import LogicalPath, SourceLocation
 from dagfoundry.core.groups import find_name, resolve_groups, split_path
 from dagfoundry.core.models import (
     TASK_SETTINGS,
+    AssetSchedule,
     FieldKey,
     OutputRef,
     ParamSpec,
@@ -16,6 +17,7 @@ from dagfoundry.core.models import (
     ScheduleSpec,
     SourceMap,
     TaskSpec,
+    asset_order,
     freeze_mapping,
 )
 from dagfoundry.parsers.yaml import ParsedFile
@@ -37,7 +39,7 @@ from dagfoundry.validation.schema import (
 def build_model(content: PipelineFile, catalog: Collection[Operation] = ()) -> PipelineSpec:
     """Build the model of a file that has passed every check and has its defaults applied."""
     settings = content.pipeline
-    schedule: str | ScheduleSpec | None
+    schedule: str | ScheduleSpec | AssetSchedule | None
     if isinstance(settings.schedule, ScheduleSettings):
         schedule = ScheduleSpec(
             uses=settings.schedule.uses,
@@ -149,6 +151,8 @@ def _build_task(
         parameters=freeze_mapping(parameters),
         dependencies=tuple(sorted(implied_deps)),
         bindings=freeze_mapping(task.bindings),
+        inlets=tuple(sorted(set(task.inlets), key=asset_order)),
+        outlets=tuple(sorted(set(task.outlets), key=asset_order)),
         **settings,
     )
 

@@ -79,7 +79,10 @@ VALUES = {
     "schedule": ['"0 2 * * 1-5"', '" 0  2 * * MON "', '"@daily"', '"*/5 * * * fri#2"', "null"]
     + ["{uses: exchange.nyse@1}"]
     + ["{uses: exchange.nyse@1, with: {delay_minutes: 5, include_special_closures: true}}"]
-    + ["{uses: exchange.nse@1, with: {extra_holidays: [2026-01-01], extra_working_days: []}}"],
+    + ["{uses: exchange.nse@1, with: {extra_holidays: [2026-01-01], extra_working_days: []}}"]
+    + ["{assets: orders}", "{assets: [orders, 's3://lake/a', {name: b, uri: 'x:b'}]}"]
+    + ["{assets: {any: [a, {all: [b, {any: [c, d]}]}]}, or_time: '@daily'}"]
+    + ["{assets: {all: [a, [b, c]]}, and_time: {uses: exchange.nyse@1}}"],
     "start_date": ["2026-01-01", '"2026-01-01"'],
     "end_date": ["2027-01-01"],
     "name": ["a.b-c_d", '"1"'],
@@ -103,6 +106,8 @@ TASK_VALUES = {
     "depends_on_past": ["true", "null"],
     "needs": ["[]"],
     "bindings": ["{}"],
+    "inlets": ["[]", "[a, 's3://lake/b']"],
+    "outlets": ["[{name: a, uri: 's3://lake/a'}]"],
 }
 
 
@@ -128,6 +133,12 @@ MISTAKES = [
     PIPELINE + "tasks: {t t: {uses: empty.run@1}}\n",
     PIPELINE + "  scheduel: 1\ntasks: {t: {uses: empty.run@1}}\n",
     PIPELINE + "  owner: null\ntasks: {t: {uses: empty.run@1}}\n",
+    PIPELINE.replace("schedule: null", "schedule: {assets: []}")
+    + "tasks: {t: {uses: empty.run@1}}\n",
+    PIPELINE.replace("schedule: null", "schedule: {assets: a, or_time: '@once'}")
+    + "tasks: {t: {uses: empty.run@1}}\n",
+    f"{TASK}    uses: empty.run@1\n    outlets: orders\n",
+    f"{TASK}    uses: empty.run@1\n    outlets: [{{name: a}}]\n",
     PIPELINE + "  dagrun_timeout: 5 minutes\ntasks: {t: {uses: empty.run@1}}\n",
     PIPELINE.replace("schedule: null", 'schedule: "@dayly"') + "tasks: {t: {uses: empty.run@1}}\n",
     PIPELINE.replace("schedule: null", "schedule: {uses: exchange.nse@1, with: {delay: 1}}")

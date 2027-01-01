@@ -24,20 +24,36 @@ from pydantic import (
     field_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import CoreSchema, ErrorDetails, PydanticCustomError, core_schema
+from pydantic_core import (
+    CoreSchema,
+    ErrorDetails,
+    InitErrorDetails,
+    PydanticCustomError,
+    core_schema,
+)
 
 from dagfoundry.core.diagnostics import Diagnostic, DiagnosticCollector, LogicalPath
 from dagfoundry.core.duration import DURATION_PATTERN, MAX_DURATION, parse_duration
 from dagfoundry.core.groups import join_id
-from dagfoundry.core.models import IS_PAUSED_UPON_CREATION, MAX_ACTIVE_RUNS, MAX_ACTIVE_TASKS
+from dagfoundry.core.models import (
+    IS_PAUSED_UPON_CREATION,
+    MAX_ACTIVE_RUNS,
+    MAX_ACTIVE_TASKS,
+    AssetSchedule,
+    AssetSpec,
+)
 from dagfoundry.core.wording import closest, did_you_mean, one_of, type_name, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.operations import json_problems
 from dagfoundry.registry.redaction import Redaction
+from dagfoundry.validation.assets import AssetProblems, read_assets
 from dagfoundry.validation.schedule import (
     PRESETS,
     TIMETABLE_PARAMETERS,
+    is_asset_schedule,
+    read_asset_schedule,
     schedule_problem,
+    timetable_parameters,
     timetable_schedule_problem,
 )
 
@@ -149,6 +165,18 @@ class _NotNull:
         return _without_null(handler(schema))
 
 
+class _Instance:
+    """Accept only an object of the class, which a check before it made.
+
+    Pydantic cannot describe the fields of a value that can contain itself.
+    """
+
+    def __get_pydantic_core_schema__(
+        self, source: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        return core_schema.is_instance_schema(source)
+
+
 def _without_null(schema: JsonSchemaValue) -> JsonSchemaValue:
     """Remove null from what the JSON Schema of a field accepts."""
     if "anyOf" not in schema:
@@ -166,17 +194,34 @@ def _check_schedule(value: object) -> object:
             raise invalid_value(*problem)
         return value
     if isinstance(value, dict):
+        if is_asset_schedule(value):
+            problems = AssetProblems()
+            schedule = read_asset_schedule(value, problems)
+            _raise_at_their_places(problems)
+            return schedule
         if problem := timetable_schedule_problem(value):
             raise invalid_value(*problem)
-        params = dict(value.get("with", {}))
-        for list_key in ("extra_holidays", "extra_working_days"):
-            if list_key in params:
-                params[list_key] = [
-                    item.isoformat() if isinstance(item, date) else item
-                    for item in params[list_key]
-                ]
-        return ScheduleSettings(uses=value["uses"], parameters=params)
+        return ScheduleSettings(uses=value["uses"], parameters=timetable_parameters(value))
     raise PydanticCustomError("string_type", "Expected a string")
+
+
+def _check_assets(value: object) -> list[AssetSpec]:
+    problems = AssetProblems()
+    assets = read_assets(value, problems)
+    _raise_at_their_places(problems)
+    return assets
+
+
+def _raise_at_their_places(problems: AssetProblems) -> None:
+    """Raise all problems as one error. Pydantic puts the path of the field before their own."""
+    if problems.found:
+        raise ValidationError.from_exception_data(
+            "assets",
+            [
+                InitErrorDetails(type=invalid_value(message, suggestion), loc=path, input=value)
+                for path, value, message, suggestion in problems.found
+            ],
+        )
 
 
 def _read_date(value: object) -> object:
@@ -407,13 +452,60 @@ def _schedule_schema() -> JsonSchemaValue:
         }
         for uses, parameters in TIMETABLE_PARAMETERS.items()
     ]
-    five_fields = r"^\s*[^@\s]\S*(\s+\S+){4}\s*$"
+    cron = {"type": "string", "pattern": r"^\s*[^@\s]\S*(\s+\S+){4}\s*$"}
+    presets = [name for name in PRESETS if name not in ("@once", "@continuous")]
+    time = {"anyOf": [{"type": "string", "enum": presets}, cron, *timetables]}
+    on_assets = {
+        "type": "object",
+        "properties": {"assets": _condition_schema(), "or_time": time, "and_time": time},
+        "required": ["assets"],
+        "not": {"required": ["or_time", "and_time"]},
+        "additionalProperties": False,
+    }
     return {
         "anyOf": [
             {"type": "string", "enum": list(PRESETS)},
-            {"type": "string", "pattern": five_fields},
+            cron,
             *timetables,
+            on_assets,
             {"type": "null"},
+        ]
+    }
+
+
+_ASSET_SCHEMA: JsonSchemaValue = {
+    "anyOf": [
+        {"type": "string", "pattern": r"\S"},
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "pattern": r"\S"},
+                "uri": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"},
+            },
+            "required": ["name", "uri"],
+            "additionalProperties": False,
+        },
+    ]
+}
+
+
+def _condition_schema(depth: int = 1) -> JsonSchemaValue:
+    """Describe a condition on assets. An editor does not look at what is nested deeper."""
+    part = _condition_schema(depth - 1) if depth else {}
+    parts: JsonSchemaValue = {"type": "array", "items": part, "minItems": 1}
+    return {
+        "anyOf": [
+            *_ASSET_SCHEMA["anyOf"],
+            parts,
+            *(
+                {
+                    "type": "object",
+                    "properties": {kind: parts},
+                    "required": [kind],
+                    "additionalProperties": False,
+                }
+                for kind in ("all", "any")
+            ),
         ]
     }
 
@@ -438,6 +530,11 @@ _Name = Annotated[
     WithJsonSchema({"type": "string", "pattern": r"\S", "maxLength": _MAX_NAME}),
 ]
 _Timeout = Annotated[_Duration, AfterValidator(_check_timeout)]
+_Assets = Annotated[
+    list[Annotated[AssetSpec, _Instance()]],
+    BeforeValidator(_check_assets),
+    WithJsonSchema({"type": "array", "items": _ASSET_SCHEMA}),
+]
 
 
 class StrictFields(BaseModel):
@@ -475,7 +572,7 @@ class PipelineSettings(StrictFields):
 
     name: _DagId
     schedule: Annotated[
-        str | ScheduleSettings | None,
+        str | ScheduleSettings | Annotated[AssetSchedule, _Instance()] | None,
         BeforeValidator(_check_schedule),
         WithJsonSchema(_schedule_schema()),
     ]
@@ -572,6 +669,8 @@ class TaskSettings(TaskDefaults):
     parameters: dict[str, Any] = Field(default_factory=dict, alias="with")
     needs: list[str] = []
     bindings: dict[str, str] = {}
+    inlets: _Assets = []
+    outlets: _Assets = []
 
 
 # Pydantic puts these behind a task ID in the path of a problem.

@@ -77,7 +77,7 @@ A typed value such as `{from: extract}` or `{from: extract, output: records}` in
 
 ## Intermediate representation
 
-The intermediate representation (IR) is a snapshot of resolved configuration. A simplified internal type sketch illustrates the boundary. Full models will also need schedules based on assets, groups, mapping expressions, callbacks, timeouts, time zones and richer retry policies.
+The intermediate representation (IR) is a snapshot of resolved configuration. A simplified internal type sketch illustrates the boundary. Full models will also need groups, mapping expressions, callbacks, timeouts, time zones and richer retry policies.
 
 ```python
 from __future__ import annotations

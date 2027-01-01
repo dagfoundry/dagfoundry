@@ -1,0 +1,22 @@
+# Two pipelines that produce assets, and the ones that run after them.
+version: 1
+
+pipeline:
+  name: orders
+  schedule: "@daily"
+  start_date: "2026-01-01"
+
+tasks:
+  load_orders:
+    uses: shell.run@1
+    with: {command: echo orders}
+    outlets: [orders]
+
+  export_orders:
+    uses: shell.run@1
+    with: {command: echo export}
+    needs: [load_orders]
+    inlets: [orders]
+    outlets:
+      - {name: orders_file, uri: s3://lake/orders}
+      - file:///data/orders.csv

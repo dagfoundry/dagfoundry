@@ -31,6 +31,7 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF009 | Unsupported schema version | `version: 2` | Use `version: 1`, or a DagFoundry release that knows the version |
 | DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
 | DF102 | Duplicate DAG ID | Two files with `name: customer_pipeline` | Rename one of the pipelines |
+| DF103 | Conflicting asset | `{name: orders, uri: s3://lake/orders}` in one pipeline and `orders` alone in another, which has the URI `orders` | Write the same name and URI [everywhere](schema.md#assets) |
 | DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract`, also through a [task group](schema.md#task-groups) | Remove one of the listed dependencies |
 | DF204 | Branch that does not match its choices | `choices: [full]` when `full` has no `needs` entry for the branch, or a task that needs the branch and is not one of its choices | Add the missing `needs` entry or [choice](operations.md#choose-which-tasks-run) |
 | DF301 | Unknown operation | `uses: shell.rum@1`, or `uses: shell.run` without a version | Use an operation from the [list](operations.md), with its version |

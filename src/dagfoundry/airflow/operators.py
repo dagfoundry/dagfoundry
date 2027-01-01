@@ -21,6 +21,7 @@ from airflow.providers.standard.operators.python import (
 )
 from airflow.sdk import DAG, BaseOperator, TaskGroup, XComArg
 
+from dagfoundry.airflow.assets import create_asset
 from dagfoundry.airflow.docker import create_container_operator
 from dagfoundry.core.models import OutputRef, TaskSpec, thaw_value
 from dagfoundry.registry.builtin import (
@@ -204,6 +205,9 @@ def create_operator(
     """Create the operator of a task and add it to the DAG, and to its group."""
     group, _, name = task.task_id.rpartition(".")
     common: dict[str, Any] = {"task_id": name, "dag": dag, **task.settings}
+    for field, assets in (("inlets", task.inlets), ("outlets", task.outlets)):
+        if assets:
+            common[field] = [create_asset(asset) for asset in assets]
     if group:
         # Airflow puts the ID of the group in front of the name of the task.
         common["task_group"] = groups[group]

@@ -1,0 +1,13 @@
+version: 1
+
+pipeline:
+  name: report_daily
+  timezone: Europe/Paris
+  schedule:
+    assets: [orders, stock]
+    or_time: "0 6 * * *"
+  start_date: "2026-01-01"
+
+tasks:
+  build:
+    uses: empty.run@1

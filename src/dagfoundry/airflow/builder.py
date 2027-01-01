@@ -9,11 +9,13 @@ from zoneinfo import ZoneInfo
 
 from airflow.sdk import DAG, CronTriggerTimetable, Param
 
+from dagfoundry.airflow.assets import create_asset_schedule
 from dagfoundry.airflow.operators import DagBuildError, create_operator
 from dagfoundry.airflow.schedules import create_timetable
 from dagfoundry.airflow.taskgroups import create_groups
 from dagfoundry.compiler.compiler import CompiledPipeline
 from dagfoundry.core.models import (
+    AssetSchedule,
     ParamSpec,
     PipelineSpec,
     ScheduleSpec,
@@ -116,6 +118,13 @@ def _schedule(pipeline: PipelineSpec) -> Any:
     Given a cron expression as text, Airflow picks a timetable by its `create_cron_data_intervals`
     setting. One of the two starts each run a whole interval late.
     """
+    if isinstance(pipeline.schedule, AssetSchedule):
+        return create_asset_schedule(
+            pipeline.schedule,
+            timezone=pipeline.timezone,
+            dag_id=pipeline.dag_id,
+            error_type=DagBuildError,
+        )
     if isinstance(pipeline.schedule, ScheduleSpec):
         return create_timetable(
             pipeline.schedule,

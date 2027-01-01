@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
+from typing import Any
 
 from dagfoundry.core.diagnostics import (
     Diagnostic,
@@ -14,6 +15,7 @@ from dagfoundry.core.diagnostics import (
 )
 from dagfoundry.core.duration import MAX_DURATION
 from dagfoundry.core.groups import find_name
+from dagfoundry.core.models import AssetSchedule, AssetSpec
 from dagfoundry.core.wording import closest, did_you_mean, one_of, with_article
 from dagfoundry.parsers.yaml import ParsedFile
 from dagfoundry.registry.builtin import DAG_WAIT
@@ -35,7 +37,8 @@ from dagfoundry.registry.operations import (
     is_output_reference,
 )
 from dagfoundry.registry.redaction import Redaction
-from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names
+from dagfoundry.validation.assets import normalized_uri
+from dagfoundry.validation.schema import CheckedFile, TaskSettings, field_names, walk_tasks
 
 # For messages: where an output can come from, and where it can go.
 _RETURNS_VALUE = 'an operation such as "python.call@1"'
@@ -100,6 +103,65 @@ def check_awaited_tasks(files: Iterable[CheckedFile], collector: DiagnosticColle
                     else did_you_mean(closest(task, other.tasks)),
                 )
             )
+
+
+def check_asset_conflicts(files: Iterable[CheckedFile], collector: DiagnosticCollector) -> None:
+    """Report an asset whose name or URI already belongs to another one.
+
+    Airflow then only knows the first of the two. An update of the other starts no run.
+    """
+    by_name: dict[str, tuple[str, SourceLocation]] = {}
+    by_uri: dict[str, tuple[str, SourceLocation]] = {}
+    for file in sorted(files, key=lambda file: file.source.file):
+        for path, asset in _written_assets(file):
+            uri, location = normalized_uri(asset.uri), file.source.locate_value(path)
+            known_uri, first = by_name.setdefault(asset.name, (uri, location))
+            message = f'The asset "{asset.name}" has another URI elsewhere, "{known_uri}".'
+            suggestion = "Write the same name and URI everywhere."
+            if known_uri == uri:
+                known_name, first = by_uri.setdefault(uri, (asset.name, location))
+                message = f'The URI "{uri}" already belongs to the asset "{known_name}".'
+                if known_name == asset.name:
+                    continue
+            collector.add(
+                Diagnostic(
+                    code="DF103",
+                    location=location,
+                    path=path,
+                    message=message,
+                    suggestion=suggestion,
+                    related=(RelatedLocation(first, "first use"),),
+                )
+            )
+
+
+def _written_assets(file: CheckedFile) -> Iterator[tuple[LogicalPath, AssetSpec]]:
+    """Yield each asset of a file with its path. A file with a problem in its shape has none."""
+    if file.content is None:
+        return
+    raw: Any = file.source.data
+    if isinstance(file.content.pipeline.schedule, AssetSchedule):
+        path = ("pipeline", "schedule", "assets")
+        yield from _assets_in(raw["pipeline"]["schedule"]["assets"], path)
+    for task_id, entry in walk_tasks(file.content):
+        if isinstance(entry, TaskSettings):
+            for name in ("inlets", "outlets"):
+                for index, asset in enumerate(getattr(entry, name)):
+                    yield (*file.tasks[task_id].path, name, index), asset
+
+
+def _assets_in(value: Any, path: LogicalPath) -> Iterator[tuple[LogicalPath, AssetSpec]]:
+    """Yield each asset in a checked condition."""
+    if isinstance(value, str):
+        yield path, AssetSpec(value, value)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _assets_in(item, (*path, index))
+    elif "name" in value:
+        yield path, AssetSpec(value["name"], value["uri"])
+    else:
+        ((kind, items),) = value.items()
+        yield from _assets_in(items, (*path, kind))
 
 
 def describe_duplicate(
