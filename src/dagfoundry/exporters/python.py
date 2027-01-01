@@ -20,7 +20,7 @@ from typing import Any
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
-from dagfoundry.core.diagnostics import Diagnostic
+from dagfoundry.core.diagnostics import Diagnostic, Severity
 from dagfoundry.core.duration import duration_parts
 from dagfoundry.core.groups import find_groups
 from dagfoundry.core.models import (
@@ -132,7 +132,7 @@ class ExportResult:
 
     @property
     def has_errors(self) -> bool:
-        return bool(self.diagnostics)
+        return any(item.severity is Severity.ERROR for item in self.diagnostics)
 
 
 def export_pipelines(

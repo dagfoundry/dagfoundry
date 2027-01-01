@@ -1,0 +1,12 @@
+# expect: DF104 6:42 pipeline.schedule.assets[0]
+# expect: DF101 12:54 tasks.publish.tasks.start.with.dag
+version: 1
+pipeline:
+  name: report
+  schedule: {or_time: "@daily", assets: [orders]}
+  start_date: "2026-01-01"
+tasks:
+  # The same asset again is not reported twice.
+  build: {uses: empty.run@1, inlets: [orders]}
+  publish:
+    tasks: {start: {uses: dag.trigger@1, with: {dag: exprt}}}

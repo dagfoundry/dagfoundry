@@ -29,11 +29,13 @@ A code is `DF` and three digits. Its meaning never changes once released, so scr
 | DF007 | Missing field | A pipeline without `start_date` | Add the field |
 | DF008 | Invalid value | `catchup: "false"`, or `timezone: Paris` | Use a value that the [schema](schema.md) allows |
 | DF009 | Unsupported schema version | `version: 2` | Use `version: 1`, or a DagFoundry release that knows the version |
-| DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract` | Correct the name, or add the missing task |
+| DF101 | Unknown reference | `needs: [extractt]` when the task is called `extract`. A `dag` that no pipeline has is a warning | Correct the name, or add the missing task |
 | DF102 | Duplicate DAG ID | Two files with `name: customer_pipeline` | Rename one of the pipelines |
 | DF103 | Conflicting asset | `{name: orders, uri: s3://lake/orders}` in one pipeline and `orders` alone in another, which has the URI `orders` | Write the same name and URI [everywhere](schema.md#assets) |
+| DF104 | Asset that no pipeline produces | `assets: [orders]` when the producer lists `orders_v2` under `outlets`. This is a warning | Correct the name. If a system outside these files updates the asset, nothing is wrong. See [Links between pipelines](schema.md#links-between-pipelines) |
 | DF203 | Dependency cycle | `extract` needs `load`, and `load` already depends on `extract`, also through a [task group](schema.md#task-groups) | Remove one of the listed dependencies |
 | DF204 | Branch that does not match its choices | `choices: [full]` when `full` has no `needs` entry for the branch, or a task that needs the branch and is not one of its choices | Add the missing `needs` entry or [choice](operations.md#choose-which-tasks-run) |
+| DF205 | Loop between pipelines | `orders` runs after an asset of `report`, and `report` runs after one of `orders`. This is a warning | Remove one of the listed [links](schema.md#links-between-pipelines) |
 | DF301 | Unknown operation | `uses: shell.rum@1`, or `uses: shell.run` without a version | Use an operation from the [list](operations.md), with its version |
 | DF302 | Missing parameter | `shell.run@1` without a `command` | Add the parameter under `with` |
 | DF303 | Invalid parameter value | `command: 42`, or `until` and `delay` in one `time.wait@1` | Use a value of the type that the [operation](operations.md#parameters) expects |

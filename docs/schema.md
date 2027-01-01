@@ -142,7 +142,23 @@ The URI only identifies the data. Airflow does not open it, and does not look wh
 - A URI that lacks a part its scheme needs. This is checked for `bigquery`, `file`, `ftp`, `mariadb`, `mysql`, `postgres`, `postgresql`, `s3`, `sftp` and `snowflake`. For example, `postgres` needs `postgres://host/database/schema/table`.
 - One name with two URIs, or one URI with two names, in the pipelines that are checked together. Airflow would use only one of the two, and an update of the other would start no run. Two ways to write the same URI, such as with and without a slash at the end, are no conflict.
 
-An asset that is read and that no pipeline produces is not reported, because a system outside these files can update it.
+### Links between pipelines
+
+`dagfoundry validate` also compares what the pipelines need from each other. These are warnings, so the exit code stays 0.
+
+| Warning | Code |
+| --- | --- |
+| A pipeline is scheduled on an asset, or a task has it under `inlets`, and no pipeline has it under `outlets` | DF104 |
+| `dag` of `dag.trigger@1` or `dag.wait@1` is the ID of no pipeline | DF101 |
+| Pipelines start each other without end, through assets and `dag.trigger@1` | DF205 |
+| Tasks with `dag.wait@1` wait for each other, so that none of them can go on | DF205 |
+
+- The first two need the whole set of pipelines. They are left out if you give single files instead of a folder, and while any file has an error.
+- A system outside these files can update an asset, and a DAG can be written in Python. The warning is then expected.
+- A pipeline that starts another one and then waits for it is not a loop. Neither is a wait with an `offset`, which is for an earlier run.
+- Only `dag.trigger@1` and `dag.wait@1` are followed. An `airflow.operator@1` task that starts or waits for a DAG is not.
+
+[`dagfoundry plan`](authoring.md#pipelines-that-depend-on-a-change) lists the pipelines that depend on a changed one.
 
 ### Params
 

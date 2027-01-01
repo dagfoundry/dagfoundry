@@ -1,4 +1,4 @@
-"""Find cycles in a graph of tasks."""
+"""Find cycles in a graph of tasks or pipelines, and what a change in one of them can affect."""
 
 from collections import deque
 from collections.abc import Collection, Mapping
@@ -31,6 +31,25 @@ def find_cycles(dependencies: Mapping[str, Collection[str]]) -> tuple[tuple[str,
         group = _reachable(member, dependencies) & _reachable(member, dependents)
         cycles.append(_shortest_cycle(min(group), dependencies))
         remaining = {task: needs for task, needs in remaining.items() if task not in group}
+
+
+def find_causes(
+    dependencies: Mapping[str, Collection[str]], changed: Collection[str]
+) -> dict[str, tuple[str, ...]]:
+    """Find what needs something that changed, directly or through others, without the changed.
+
+    `dependencies` maps each name to what it needs. The result is sorted, and gives for each name
+    the changed ones that it needs.
+    """
+    dependents: dict[str, list[str]] = {}
+    for name, needs in dependencies.items():
+        for needed in needs:
+            dependents.setdefault(needed, []).append(name)
+    causes: dict[str, list[str]] = {}
+    for origin in sorted(changed):
+        for name in _reachable(origin, dependents) - set(changed):
+            causes.setdefault(name, []).append(origin)
+    return {name: tuple(causes[name]) for name in sorted(causes)}
 
 
 def _reachable(start: str, edges: Mapping[str, Collection[str]]) -> set[str]:

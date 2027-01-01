@@ -113,7 +113,7 @@ def check_asset_conflicts(files: Iterable[CheckedFile], collector: DiagnosticCol
     by_name: dict[str, tuple[str, SourceLocation]] = {}
     by_uri: dict[str, tuple[str, SourceLocation]] = {}
     for file in sorted(files, key=lambda file: file.source.file):
-        for path, asset in _written_assets(file):
+        for path, asset in written_assets(file):
             uri, location = normalized_uri(asset.uri), file.source.locate_value(path)
             known_uri, first = by_name.setdefault(asset.name, (uri, location))
             message = f'The asset "{asset.name}" has another URI elsewhere, "{known_uri}".'
@@ -135,7 +135,7 @@ def check_asset_conflicts(files: Iterable[CheckedFile], collector: DiagnosticCol
             )
 
 
-def _written_assets(file: CheckedFile) -> Iterator[tuple[LogicalPath, AssetSpec]]:
+def written_assets(file: CheckedFile) -> Iterator[tuple[LogicalPath, AssetSpec]]:
     """Yield each asset of a file with its path. A file with a problem in its shape has none."""
     if file.content is None:
         return

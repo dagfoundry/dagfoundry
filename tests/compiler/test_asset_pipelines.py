@@ -30,7 +30,8 @@ def write(folder: Path, schedule: str, outlets: str = "[]") -> Path:
 
 def test_the_plan_is_the_recorded_one() -> None:
     compilation = compile_pipelines([GOLDEN])
-    assert compilation.diagnostics == ()
+    # Something outside the folder updates the stock.
+    assert {item.code for item in compilation.diagnostics} == {"DF104"}
     plan = render_plan([pipeline.model for pipeline in compilation.pipelines])
     assert plan == (GOLDEN / "plan.json").read_text(encoding="utf-8")
 

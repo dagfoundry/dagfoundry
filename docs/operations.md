@@ -200,7 +200,7 @@ tasks:
 - It fails as soon as the other task or run fails. If the other task is skipped, it is skipped too.
 - It looks once a minute and takes no worker in between, unless its [sensor settings](#sensor-settings) say otherwise.
 - A manual run without a logical date finds no matching run, so the task waits until its timeout.
-- If the file of the other DAG is checked in the same command, a wrong `task` is an error. A DAG that is not in any file can be written in Python, so a wrong `dag` is not reported. Airflow does not report it either, and the task waits until its timeout.
+- If the file of the other DAG is checked in the same command, a wrong `task` is an error. A DAG that is not in any file can be written in Python, so a `dag` that no pipeline has is only a [warning](schema.md#links-between-pipelines). Airflow does not report it, and the task waits until its timeout.
 
 `dag.trigger@1` starts a new run each time the task runs, also when it is retried or cleared. A paused DAG gets the run but does not start it, so `wait_for_completion` then waits.
 
