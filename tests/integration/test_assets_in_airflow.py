@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("airflow")
 
 from airflow.sdk import Asset
+from airflow.sdk.providers_manager_runtime import ProvidersManagerTaskRuntime
 from airflow.serialization.serialized_objects import DagSerialization
 
 from dagfoundry import DAGFactory
@@ -19,6 +20,19 @@ from dagfoundry.validation.assets import AssetProblems, normalized_uri, read_ass
 
 GOLDEN = Path(__file__).parents[1] / "golden/assets"
 DAG_IDS = ("orders", "report", "report_daily", "report_market")
+# The rules for these come from providers. Airflow takes any URI with such a scheme without them.
+PROVIDER_SCHEMES = frozenset(
+    ["bigquery", "ftp", "mariadb", "mysql", "postgres", "postgresql", "s3", "sftp", "snowflake"]
+)
+
+
+def skip_without_provider(uri: str) -> None:
+    """Skip a URI whose provider is not installed. CI has only a few, and the lab image has all."""
+    scheme = uri.partition(":")[0].lower()
+    # Its constructor has no types.
+    manager: Any = ProvidersManagerTaskRuntime
+    if scheme in PROVIDER_SCHEMES and scheme not in manager().asset_uri_handlers:
+        pytest.skip(f"No installed provider has rules for {scheme}.")
 
 
 @pytest.fixture
@@ -84,6 +98,7 @@ def test_each_schedule_has_its_condition_and_its_time(
     + ["https://h/a?q=&b=1", "foo:", "file:/a/b/", "kafka://h:9092/topic"],
 )
 def test_airflow_stores_a_uri_as_the_offline_check_expects(uri: str) -> None:
+    skip_without_provider(uri)
     problems = AssetProblems()
     read_asset({"name": "a", "uri": uri}, (), problems)
     if not problems.found:
@@ -96,6 +111,7 @@ def test_airflow_stores_a_uri_as_the_offline_check_expects(uri: str) -> None:
     + ["snowflake://a/d/t", "bigquery://p/d", "airflow://a", "http://[::1", "x" * 1501, " "],
 )
 def test_what_airflow_refuses_is_an_offline_error(uri: str) -> None:
+    skip_without_provider(uri)
     with pytest.raises(ValueError):
         Asset("a", uri)
     problems = AssetProblems()
