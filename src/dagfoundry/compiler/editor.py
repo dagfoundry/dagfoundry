@@ -51,8 +51,8 @@ FIELD_DESCRIPTIONS: Mapping[type[BaseModel], Mapping[str, str]] = {
     },
     PipelineSettings: {
         "name": "The DAG ID.",
-        "schedule": "Five cron fields, a preset such as @daily, a timetable, or null for no "
-        "schedule.",
+        "schedule": "Five cron fields, a preset such as @daily, a timetable, assets, or null "
+        "for no schedule.",
         "start_date": "The first day of the schedule, such as 2026-01-31.",
         "timezone": "The time zone of the schedule and the dates, such as Europe/Paris.",
         "catchup": "Whether Airflow runs the intervals between the start date and now.",
@@ -95,6 +95,9 @@ FIELD_DESCRIPTIONS: Mapping[type[BaseModel], Mapping[str, str]] = {
         "uses": "The operation and its major version, such as shell.run@1.",
         "parameters": "The parameters of the operation.",
         "needs": "The tasks and groups that come before this task.",
+        "inlets": "The assets that the task reads, each as a name, a URI, or both.",
+        "outlets": "The assets that the task produces. Its success updates them, which starts the "
+        "pipelines that are scheduled on them.",
         "bindings": "The names of the deployed resources that a container operation uses.",
     },
     ProjectFile: {

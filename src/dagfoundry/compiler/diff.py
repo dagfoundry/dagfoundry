@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -12,6 +11,12 @@ from pathlib import Path
 from typing import Any, TypeAlias, TypeVar
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
+from dagfoundry.compiler.links import (
+    DownstreamPipeline,
+    LinkKind,
+    PipelineLink,
+    find_downstream_pipelines,
+)
 from dagfoundry.compiler.planner import PIPELINE_DEFAULTS, PLAN_VERSION, render_plan
 from dagfoundry.compiler.project import ProjectFinder
 from dagfoundry.compiler.risk import (
@@ -28,6 +33,7 @@ from dagfoundry.core.diagnostics import (
     Severity,
     SourceLocation,
 )
+from dagfoundry.core.graph import find_causes
 from dagfoundry.core.groups import group_of
 from dagfoundry.core.models import TASK_SETTINGS, FieldKey
 from dagfoundry.registry.builtin import (
@@ -136,6 +142,8 @@ class PlanDiff:
 
     `sources` says where the added DAGs are, and where the removed ones were. A renamed DAG is in
     both lists, because Airflow sees it so, and `renamed_dags` gives its new ID by its old one.
+    `downstream_pipelines` holds the unchanged ones that depend on a changed one. It stays empty for
+    dag-factory files, whose links are not read.
     """
 
     added_dags: tuple[str, ...]
@@ -144,6 +152,7 @@ class PlanDiff:
     unchanged_dags: tuple[str, ...]
     sources: Mapping[str, SourceLocation] = field(default_factory=dict)
     renamed_dags: Mapping[str, str] = field(default_factory=dict)
+    downstream_pipelines: tuple[DownstreamPipeline, ...] = ()
 
     @property
     def has_changes(self) -> bool:
@@ -189,6 +198,7 @@ class PlanDiff:
                 "downstream_review_tasks": sum(
                     len(d.downstream_review) for d in self.modified_dags
                 ),
+                "downstream_review_dags": len(self.downstream_pipelines),
                 "classes": dict(self.class_counts),
             },
             "added_dags": list(self.added_dags),
@@ -218,6 +228,7 @@ class PlanDiff:
                 for d in self.modified_dags
             ],
             "unchanged_dags": list(self.unchanged_dags),
+            "downstream_pipelines": [item.to_dict() for item in self.downstream_pipelines],
         }
 
 
@@ -243,7 +254,7 @@ def _sources_to_dict(sources: Mapping[str, SourceLocation]) -> dict[str, Any]:
 class PlanComparison:
     """Result of comparing base and proposed paths, including any compile diagnostics.
 
-    `diff` is None if a file has an error. Warnings come with a diff.
+    `diff` is None if a file has an error. The warnings of the proposed files come with a diff.
     """
 
     diff: PlanDiff | None
@@ -262,9 +273,9 @@ def compare_paths(base_paths: Iterable[Path], proposed_paths: Iterable[Path]) ->
     base_docs, base_diags = _load_side(base_list)
     proposed_docs, proposed_diags = _load_side(proposed_list)
     all_diags = (*base_diags, *proposed_diags)
-    if all_diags:
+    if any(item.severity is Severity.ERROR for item in all_diags):
         return PlanComparison(diff=None, diagnostics=all_diags)
-    return PlanComparison(diff=diff_plan_documents(base_docs, proposed_docs), diagnostics=())
+    return PlanComparison(diff_plan_documents(base_docs, proposed_docs), proposed_diags)
 
 
 def compare_compiled(
@@ -279,8 +290,12 @@ def diff_plan_documents(
     proposed_dags: Mapping[str, dict[str, Any]],
 ) -> PlanDiff:
     """Compute a PlanDiff between two `{dag_id: normalized_pipeline_dict}` mappings."""
-    return diff_dags(
+    diff = diff_dags(
         base_dags, proposed_dags, _diff_single_dag, lambda dag: _find(dag, None, ()), _dag_content
+    )
+    changed = {*diff.added_dags, *diff.removed_dags, *(dag.dag_id for dag in diff.modified_dags)}
+    return replace(
+        diff, downstream_pipelines=find_downstream_pipelines(base_dags, proposed_dags, changed)
     )
 
 
@@ -384,7 +399,7 @@ def _load_side(paths: list[Path]) -> tuple[dict[str, dict[str, Any]], tuple[Diag
     result = compile_pipelines(paths)
     if result.has_errors:
         return {}, result.diagnostics
-    return _compiled_to_docs(result.pipelines), ()
+    return _compiled_to_docs(result.pipelines), result.diagnostics
 
 
 def _compiled_to_docs(pipelines: Iterable[CompiledPipeline]) -> dict[str, dict[str, Any]]:
@@ -592,6 +607,8 @@ _TASK_FIELDS = (
     "bindings",
     "dependencies",
     *TASK_SETTINGS,
+    "inlets",
+    "outlets",
     "callable_path",
     "check_path",
     "class_path",
@@ -863,28 +880,11 @@ def _compute_downstream_review(
     direct_changed: set[str],
 ) -> tuple[DownstreamReview, ...]:
     """Find the tasks that need one of `direct_changed`, directly or through other tasks."""
-    children: dict[str, list[str]] = {}
-    for task_id, needed in dependencies.items():
-        for dep in needed:
-            children.setdefault(str(dep), []).append(task_id)
-
-    causes: dict[str, set[str]] = {}
-    for origin in sorted(direct_changed):
-        queue: deque[str] = deque(children.get(origin, ()))
-        visited: set[str] = set()
-        while queue:
-            current = queue.popleft()
-            if current in visited:
-                continue
-            visited.add(current)
-            if current not in direct_changed:
-                causes.setdefault(current, set()).add(origin)
-            queue.extend(children.get(current, ()))
-
-    return tuple(
-        DownstreamReview(task_id=task_id, caused_by=tuple(sorted(origins)))
-        for task_id, origins in sorted(causes.items())
+    causes = find_causes(
+        {task_id: {str(name) for name in needed} for task_id, needed in dependencies.items()},
+        direct_changed,
     )
+    return tuple(DownstreamReview(task_id, origins) for task_id, origins in causes.items())
 
 
 def render_diff_json(diff: PlanDiff) -> str:
@@ -936,6 +936,12 @@ def render_diff_text(diff: PlanDiff) -> str:
             for item in dag.downstream_review:
                 origins = ", ".join(item.caused_by)
                 lines.append(f"      * {item.task_id} (upstream changed: {origins})")
+    if diff.downstream_pipelines:
+        lines.append("Downstream pipelines to review:")
+        for pipeline in diff.downstream_pipelines:
+            origins = ", ".join(pipeline.caused_by)
+            lines.append(f"  * {pipeline.dag_id} (upstream changed: {origins})")
+            lines.extend(f"      {text}" for text in _describe_links(pipeline))
 
     summary = diff.to_dict()["summary"]
     lines.append(
@@ -964,6 +970,8 @@ def render_diff_markdown(diff: PlanDiff) -> str:
         f"| Directly changed tasks | {summary['changed_tasks']} |",
         f"| Downstream tasks to review | {summary['downstream_review_tasks']} |",
     ]
+    if count := len(diff.downstream_pipelines):
+        lines.append(f"| Downstream pipelines to review | {count} |")
 
     if not diff.has_changes:
         lines.extend(["", "No behavioral changes detected."])
@@ -1027,7 +1035,38 @@ def render_diff_markdown(diff: PlanDiff) -> str:
                 origins = ", ".join(f"`{o}`" for o in item.caused_by)
                 lines.append(f"- `{item.task_id}` (upstream changed: {origins})")
 
+    if diff.downstream_pipelines:
+        lines.extend(["", "### Downstream pipelines to review", ""])
+        for pipeline in diff.downstream_pipelines:
+            origins = ", ".join(f"`{name}`" for name in pipeline.caused_by)
+            lines.append(f"- `{pipeline.dag_id}` (upstream changed: {origins})")
+            lines.extend(f"  - {text}" for text in _describe_links(pipeline, "`", "**"))
+
     return "\n".join(lines) + "\n"
+
+
+def _describe_links(
+    pipeline: DownstreamPipeline, quote: str = "", strong: str = ""
+) -> Iterator[str]:
+    """Say how a pipeline depends on each of the others, and which of these links are gone."""
+
+    def describe(link: PipelineLink) -> str:
+        name, upstream = f"{quote}{link.name}{quote}", f"{quote}{link.upstream}{quote}"
+        match link.kind:
+            case LinkKind.SCHEDULE:
+                return f"runs after asset {name} of {upstream}"
+            case LinkKind.INLET:
+                return f"reads asset {name} of {upstream}"
+            case LinkKind.TRIGGER:
+                return f"is started by task {name} of {upstream}"
+            case LinkKind.WAIT:
+                return (
+                    f"waits for task {name} of {upstream}" if link.name else f"waits for {upstream}"
+                )
+
+    for link in pipeline.links:
+        lost = f"  {strong}[link lost]{strong}" if link in pipeline.lost_links else ""
+        yield describe(link) + lost
 
 
 def _by_group(dag: DagDiff) -> Iterator[tuple[str, DagDiff]]:

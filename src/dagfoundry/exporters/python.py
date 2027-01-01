@@ -20,10 +20,19 @@ from typing import Any
 
 from dagfoundry.compiler.compiler import CompiledPipeline, compile_pipelines
 from dagfoundry.compiler.planner import render_plan
-from dagfoundry.core.diagnostics import Diagnostic
+from dagfoundry.core.diagnostics import Diagnostic, Severity
 from dagfoundry.core.duration import duration_parts
 from dagfoundry.core.groups import find_groups
-from dagfoundry.core.models import OutputRef, PipelineSpec, ScheduleSpec, TaskSpec, thaw_value
+from dagfoundry.core.models import (
+    AssetCondition,
+    AssetSchedule,
+    AssetSpec,
+    OutputRef,
+    PipelineSpec,
+    ScheduleSpec,
+    TaskSpec,
+    thaw_value,
+)
 from dagfoundry.registry.builtin import (
     AIRFLOW_OPERATOR,
     BUILTIN_OPERATIONS,
@@ -123,7 +132,7 @@ class ExportResult:
 
     @property
     def has_errors(self) -> bool:
-        return bool(self.diagnostics)
+        return any(item.severity is Severity.ERROR for item in self.diagnostics)
 
 
 def export_pipelines(
@@ -282,6 +291,7 @@ def render_python_dag(
     groups = find_groups(task.task_id for task in ordered_tasks)
     airflow_imports: set[str] = {
         "DAG",
+        *(["Asset"] if any(task.inlets or task.outlets for task in ordered_tasks) else []),
         *(["Param"] if pipeline.params else []),
         *(["TaskGroup"] if groups else []),
     }
@@ -289,7 +299,9 @@ def render_python_dag(
     plugin_imports: list[str] = []
     callable_imports: list[str] = []
 
-    schedule_expr = _render_schedule(pipeline, airflow_imports, plugin_imports, deps)
+    schedule_expr = _render_schedule(
+        pipeline, pipeline.schedule, airflow_imports, plugin_imports, deps
+    )
 
     has_container_task = False
     checks_arguments = False
@@ -514,13 +526,35 @@ def _midnight_expr(day: date, timezone: str) -> str:
     )
 
 
+def _asset_expr(asset: AssetSpec) -> str:
+    uri = "" if asset.uri == asset.name else f", {asset.uri!r}"
+    return f"Asset({asset.name!r}{uri})"
+
+
+def _condition_expr(part: AssetSpec | AssetCondition, airflow_imports: set[str]) -> str:
+    if isinstance(part, AssetSpec):
+        airflow_imports.add("Asset")
+        return _asset_expr(part)
+    name = "AssetAll" if part.kind == "all" else "AssetAny"
+    airflow_imports.add(name)
+    return f"{name}({', '.join(_condition_expr(item, airflow_imports) for item in part.parts)})"
+
+
 def _render_schedule(
     pipeline: PipelineSpec,
+    schedule: str | ScheduleSpec | AssetSchedule | None,
     airflow_imports: set[str],
     plugin_imports: list[str],
     deps: set[str],
 ) -> str:
-    schedule = pipeline.schedule
+    if isinstance(schedule, AssetSchedule):
+        assets = _condition_expr(schedule.assets, airflow_imports)
+        if schedule.time is None:
+            return assets
+        timetable = _render_schedule(pipeline, schedule.time, airflow_imports, plugin_imports, deps)
+        name = "AssetOrTimeSchedule" if schedule.combine == "or" else "AssetAndTimeSchedule"
+        airflow_imports.add(name)
+        return f"{name}(assets={assets}, timetable={timetable})"
     if schedule in (None, "@once", "@continuous"):
         return repr(schedule)
     if isinstance(schedule, ScheduleSpec):
@@ -560,6 +594,9 @@ def _render_task(
     settings_args = [
         f"        {name}={_setting_expr(value)}," for name, value in task.settings.items()
     ]
+    for field, assets in (("inlets", task.inlets), ("outlets", task.outlets)):
+        if assets:
+            settings_args.append(f"        {field}=[{', '.join(map(_asset_expr, assets))}],")
 
     group, _, name = task.task_id.rpartition(".")
     task_id = [f"        task_id={name!r},"]

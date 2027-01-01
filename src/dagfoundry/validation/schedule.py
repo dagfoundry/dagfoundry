@@ -5,7 +5,9 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
+from dagfoundry.core.models import AssetSchedule, ScheduleSpec, freeze_mapping
 from dagfoundry.core.wording import closest, did_you_mean, one_of
+from dagfoundry.validation.assets import AssetProblems, read_condition
 
 PRESETS = (
     "@once",
@@ -116,6 +118,75 @@ def timetable_schedule_problem(
         elif name == "include_special_closures" and not isinstance(item, bool):
             return 'Schedule parameter "include_special_closures" must be a boolean.', None
     return None
+
+
+# What a schedule on assets can have beside them, and how the model names each.
+TIME_FIELDS = {"or_time": "or", "and_time": "and"}
+
+
+def is_asset_schedule(value: Mapping[Any, object]) -> bool:
+    """Say whether a schedule that is a mapping is meant as one on assets."""
+    fields = ("assets", *TIME_FIELDS)
+    if "uses" in value:
+        return False
+    return any(key in fields or closest(str(key), fields) for key in value)
+
+
+def read_asset_schedule(
+    value: Mapping[Any, object], problems: AssetProblems
+) -> AssetSchedule | None:
+    """Read a schedule such as `{assets: [orders, stock], or_time: "@daily"}`."""
+    count = len(problems.found)
+    fields = ("assets", *TIME_FIELDS)
+    for key in value:
+        if key not in fields:
+            quoted = [f'"{name}"' for name in fields]
+            suggestion = did_you_mean(closest(str(key), fields)) or f"Use {one_of(quoted)}."
+            problems.add((key,), value, f'Unknown schedule field "{key}".', suggestion)
+    if "assets" not in value:
+        if len(problems.found) == count:
+            message = 'Missing field "assets" in schedule.'
+            problems.add((), value, message, 'Add "assets", such as [orders].')
+        return None
+    assets = read_condition(value["assets"], ("assets",), problems)
+    times = [name for name in TIME_FIELDS if name in value]
+    time = _read_time(value[times[0]], times[0], problems) if times else None
+    if len(times) > 1:
+        message = '"or_time" and "and_time" cannot be used together.'
+        problems.add((times[1],), value, message, "Remove one of them.")
+    if assets is None or len(problems.found) > count:
+        return None
+    return AssetSchedule(assets, time, TIME_FIELDS[times[0]] if times else None)
+
+
+def _read_time(value: object, name: str, problems: AssetProblems) -> str | ScheduleSpec | None:
+    problem: tuple[str, str | None] | None
+    if isinstance(value, str):
+        if value in ("@once", "@continuous"):
+            message = f'"{value}" cannot be combined with assets.'
+            problem = message, "Use a cron expression, or a preset such as @daily."
+        else:
+            problem = schedule_problem(value)
+        if problem is None:
+            return value
+    elif isinstance(value, dict):
+        problem = timetable_schedule_problem(value)
+        if problem is None:
+            return ScheduleSpec(value["uses"], freeze_mapping(timetable_parameters(value)))
+    else:
+        problem = "Expected a time, such as a cron expression.", None
+    problems.add((name,), value, *problem)
+    return None
+
+
+def timetable_parameters(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the parameters of a checked timetable, with each date as text."""
+    return {
+        name: [day.isoformat() if isinstance(day, date) else day for day in item]
+        if isinstance(item, list)
+        else item
+        for name, item in value.get("with", {}).items()
+    }
 
 
 def _is_iso_date(value: object) -> bool:

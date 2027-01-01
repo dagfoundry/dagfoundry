@@ -85,6 +85,16 @@ def check_defaults_folder(option: str, folder: Path | None, source: SourceFormat
         raise typer.BadParameter(f"{folder} is not a folder.", param_hint=option)
 
 
+def mention_warnings(start: str, count: int, source: SourceFormat) -> None:
+    """Say on stderr that there are warnings, so that tools can still read the output."""
+    if count:
+        noun = "warning" if count == 1 else "warnings"
+        typer.echo(
+            f"{start} {count} {noun}. Run dagfoundry validate --from {source} to see them.",
+            err=True,
+        )
+
+
 @app.command()
 def validate(
     paths: Annotated[
@@ -225,6 +235,7 @@ def export(
         count = len(result.exported)
         noun = "pipeline" if count == 1 else "pipelines"
         typer.echo(f"Exported {count} {noun} to {output} (manifest: {output / 'manifest.json'}).")
+    mention_warnings("The files have", len(result.diagnostics), SourceFormat.DAGFOUNDRY)
 
 
 @app.command()
@@ -319,14 +330,7 @@ def plan(
         typer.echo(render_diff_markdown(comparison.diff).encode("utf-8"), nl=False)
     else:
         typer.echo(render_diff_text(comparison.diff), nl=False)
-    if warnings := len(comparison.diagnostics):
-        # Not in the report, so that tools can read it.
-        noun = "warning" if warnings == 1 else "warnings"
-        typer.echo(
-            f"The proposed files have {warnings} {noun}. "
-            f"Run dagfoundry validate --from {source_format} to see them.",
-            err=True,
-        )
+    mention_warnings("The proposed files have", len(comparison.diagnostics), source_format)
     counts = comparison.diff.class_counts
     if refused := [item for item in counts if item in (fail_on or ())]:
         found = ", ".join(f"{item} ({counts[item]})" for item in refused)

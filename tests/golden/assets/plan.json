@@ -1,0 +1,134 @@
+{
+  "plan_version": 1,
+  "pipelines": [
+    {
+      "dag_id": "orders",
+      "schedule": "@daily",
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "export_orders",
+          "operation": "shell.run",
+          "operation_version": 1,
+          "parameters": {
+            "command": "echo export"
+          },
+          "dependencies": [
+            "load_orders"
+          ],
+          "retries": null,
+          "inlets": [
+            "orders"
+          ],
+          "outlets": [
+            "file:///data/orders.csv",
+            {
+              "name": "orders_file",
+              "uri": "s3://lake/orders"
+            }
+          ]
+        },
+        {
+          "task_id": "load_orders",
+          "operation": "shell.run",
+          "operation_version": 1,
+          "parameters": {
+            "command": "echo orders"
+          },
+          "dependencies": [],
+          "retries": null,
+          "outlets": [
+            "orders"
+          ]
+        }
+      ]
+    },
+    {
+      "dag_id": "report",
+      "schedule": {
+        "assets": {
+          "any": [
+            {
+              "name": "orders_file",
+              "uri": "s3://lake/orders"
+            },
+            {
+              "all": [
+                "orders",
+                "stock"
+              ]
+            }
+          ]
+        }
+      },
+      "start_date": "2026-01-01",
+      "timezone": "UTC",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "build",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [],
+          "retries": null
+        }
+      ]
+    },
+    {
+      "dag_id": "report_daily",
+      "schedule": {
+        "assets": {
+          "all": [
+            "orders",
+            "stock"
+          ]
+        },
+        "or_time": "0 6 * * *"
+      },
+      "start_date": "2026-01-01",
+      "timezone": "Europe/Paris",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "build",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [],
+          "retries": null
+        }
+      ]
+    },
+    {
+      "dag_id": "report_market",
+      "schedule": {
+        "assets": "orders",
+        "and_time": "@daily"
+      },
+      "start_date": "2026-01-01",
+      "timezone": "Europe/Paris",
+      "catchup": false,
+      "owner": null,
+      "tags": [],
+      "tasks": [
+        {
+          "task_id": "build",
+          "operation": "empty.run",
+          "operation_version": 1,
+          "parameters": {},
+          "dependencies": [],
+          "retries": null
+        }
+      ]
+    }
+  ]
+}

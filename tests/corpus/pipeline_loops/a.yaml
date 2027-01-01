@@ -1,0 +1,5 @@
+# expect: DF205 3:40 pipeline.schedule.assets
+version: 1
+pipeline: {name: a, schedule: {assets: from_b}, start_date: "2026-01-01"}
+tasks:
+  go: {uses: dag.trigger@1, with: {dag: b}}

@@ -1,0 +1,38 @@
+# expect: DF008 21:11 pipeline.schedule.assets.any[0]
+# expect: DF008 22:32 pipeline.schedule.assets.any[1].all[0].uri
+# expect: DF008 22:45 pipeline.schedule.assets.any[1].all[1]
+# expect: DF008 23:11 pipeline.schedule.assets.any[2]
+# expect: DF008 24:14 pipeline.schedule.or_time
+# expect: DF008 25:14 pipeline.schedule.and_tme
+# expect: DF008 30:13 tasks.load.inlets
+# expect: DF008 32:9 tasks.load.outlets[0]
+# expect: DF008 33:9 tasks.load.outlets[1]
+# expect: DF008 34:9 tasks.load.outlets[2]
+# expect: DF008 35:9 tasks.load.outlets[3]
+# expect: DF008 36:9 tasks.load.outlets[4]
+# expect: DF008 37:9 tasks.load.outlets[5]
+# expect: DF008 38:15 tasks.load.outlets[6].nme
+version: 1
+pipeline:
+  name: x
+  schedule:
+    assets:
+      any:
+        - s3:///orders
+        - all: [{name: a, uri: orders.csv}, {name: b}]
+        - "http://[::1"
+    or_time: "@once"
+    and_tme: "@daily"
+  start_date: "2026-01-01"
+tasks:
+  load:
+    uses: empty.run@1
+    inlets: orders
+    outlets:
+      - airflow://orders
+      - postgres://user:secret@db/shop/public/orders
+      - postgres://db/orders
+      - self
+      - "orders_{{ ds }}"
+      - 7
+      - {nme: a, uri: "s3://a/b"}

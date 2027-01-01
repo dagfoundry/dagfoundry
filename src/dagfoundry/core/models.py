@@ -35,6 +35,27 @@ Value: TypeAlias = str | int | float | bool | None | OutputRef | ObjectValue | t
 
 
 @dataclass(frozen=True)
+class AssetSpec:
+    """An Airflow asset. A file that writes a single text uses it as the name and as the URI."""
+
+    name: str
+    uri: str
+
+
+@dataclass(frozen=True)
+class AssetCondition:
+    """A condition on two or more different parts, which are sorted. Their order means nothing."""
+
+    kind: str  # "all" or "any"
+    parts: tuple["AssetSpec | AssetCondition", ...]
+
+
+def asset_order(part: AssetSpec | AssetCondition) -> tuple[str, str, str]:
+    """Return what to sort assets and conditions by. A condition comes after the assets."""
+    return ("", part.name, part.uri) if isinstance(part, AssetSpec) else (part.kind, repr(part), "")
+
+
+@dataclass(frozen=True)
 class TaskSpec:
     """One task. A setting is None where the file leaves the choice to Airflow."""
 
@@ -56,6 +77,9 @@ class TaskSpec:
     depends_on_past: bool | None = None
     max_active_tis_per_dag: int | None = None
     doc_md: str | None = None
+    # The assets that the task reads and produces. Their order means nothing, so they are sorted.
+    inlets: tuple[AssetSpec, ...] = ()
+    outlets: tuple[AssetSpec, ...] = ()
 
     @property
     def settings(self) -> dict[str, object]:
@@ -87,6 +111,19 @@ class ScheduleSpec:
 
     uses: str
     parameters: ObjectValue = ObjectValue(())
+
+
+@dataclass(frozen=True)
+class AssetSchedule:
+    """A schedule that starts a run when the assets in a condition have been updated.
+
+    With a time, a run starts at each of the two if `combine` is "or". If it is "and", a run that
+    is due waits for the assets.
+    """
+
+    assets: AssetSpec | AssetCondition
+    time: str | ScheduleSpec | None = None
+    combine: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,7 +163,7 @@ class PipelineSpec:
     """
 
     dag_id: str
-    schedule: str | ScheduleSpec | None
+    schedule: str | ScheduleSpec | AssetSchedule | None
     start_date: date
     timezone: str
     catchup: bool

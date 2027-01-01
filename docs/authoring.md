@@ -194,6 +194,25 @@ Add `--format markdown` for a pull request comment or `--format json` for tools.
 
 Settings given to `DAGFactory(container_runtime=...)` in Python are not compared, because `plan` reads only the files.
 
+#### Pipelines that depend on a change
+
+A pipeline can depend on another one through an [asset](schema.md#assets), `dag.trigger@1` or `dag.wait@1`. `plan` lists the unchanged pipelines that depend on a changed one, also through others. Here `orders` gives its asset another name, and `report` still uses the old one.
+
+```console
+$ dagfoundry plan --base-ref main pipelines
+~ DAG orders (modified)
+    ~ task load
+        outlets: ["orders"] -> ["orders_v2"]
+          main:pipelines/orders.yaml:10 -> pipelines/orders.yaml:10
+Downstream pipelines to review:
+  * report (upstream changed: orders)
+      runs after asset orders of orders  [link lost]
+Plan: 0 added, 1 modified, 0 removed, 1 unchanged (1 changed task(s), 0 downstream to review).
+The proposed files have 1 warning. Run dagfoundry validate --from dagfoundry to see them.
+```
+
+`[link lost]` means that the base version has the link and the proposed version does not. Any change of a pipeline counts, also one in a task that has nothing to do with the link. The links in dag-factory files are not read.
+
 #### Hidden values
 
 A report is often pasted into a pull request or a chat, so `plan` does not show a value that can be a secret. It says `(hidden)`, and `(hidden, changed)` if the value differs. The place of the change is still there. This holds for the text, Markdown and JSON formats, and the error messages of `validate` leave the same values out.
@@ -288,7 +307,7 @@ Each file names the hash of the plan of its own pipeline, and the manifest gives
 | `dagfoundry validate pipelines/` | Report syntax, schema and dependency errors together |
 | `dagfoundry validate --from dag-factory dags/` | Check the files of a [dag-factory repository](dag-factory.md) as they are |
 | `dagfoundry schema pipelines/ --output .vscode/dagfoundry` | Write [JSON Schemas for an editor](#complete-and-check-files-in-an-editor) |
-| `dagfoundry plan --base-ref main pipelines/` | Show changed DAGs and tasks, and the downstream tasks to review |
+| `dagfoundry plan --base-ref main pipelines/` | Show changed DAGs and tasks, and the downstream tasks and pipelines to review |
 | `dagfoundry plan --from dag-factory --base-ref main dags/` | The same for a [dag-factory repository](dag-factory.md#review-a-change) |
 | `dagfoundry plan --base-ref main pipelines/ --fail-on removed-dag` | The same, and exit with 1 if a DAG was removed |
 | `dagfoundry export pipelines/ --output dist/` | Write Python DAG files and a manifest |

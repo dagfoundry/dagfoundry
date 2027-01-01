@@ -80,11 +80,85 @@ The defaults for `timezone`, `catchup`, `max_active_runs`, `max_active_tasks` an
 | Cron expression with five fields | `"0 2 * * *"` | Minute, hour, day of month, month and day of week. Numbers are checked offline. Names such as `MON` are left for Airflow to check |
 | Preset | `"@daily"` | One of `@once`, `@continuous`, `@hourly`, `@daily`, `@weekly`, `@monthly`, `@quarterly` and `@yearly` |
 | Exchange timetable | `{uses: exchange.nyse@1, with: {delay_minutes: 15}}` | `exchange.nyse@1` (`NYSETimetable`) or `exchange.nse@1` (`NSETimetable`). Uses the pipeline's `timezone` |
+| [Assets](#assets) | `{assets: [orders, stock]}` | Runs when tasks of other pipelines have updated the assets, also combined with a time |
 | Null | `null` | Never runs on its own. Someone or something has to trigger it |
 
 `schedule` is required so that a pipeline never stops running because a line was left out. Write `schedule: null` for a pipeline that is only triggered manually.
 
 `@continuous` starts a new run as soon as the previous one ends. It allows one active run, so `max_active_runs` is 1 and any other number is an error.
+
+### Assets
+
+An asset is a name for data that a task produces, such as a table or a folder. A pipeline can run when its assets have been updated, instead of at a time that is a guess of when they are ready. The task that updates an asset lists it under `outlets`, and Airflow counts the asset as updated when that task succeeds.
+
+```yaml
+# orders.yaml
+tasks:
+  load:
+    uses: shell.run@1
+    with: {command: python load.py}
+    outlets: [orders]
+```
+
+```yaml
+# report.yaml
+pipeline:
+  name: report
+  schedule:
+    assets: [orders, stock]
+  start_date: "2026-01-01"
+```
+
+| Field of `schedule` | Example | Meaning |
+| --- | --- | --- |
+| `assets` | `[orders, stock]` | Required. The assets to run after |
+| `or_time` | `"@daily"` | Also runs at this time, whether or not the assets were updated |
+| `and_time` | `"@daily"` | Runs once this time has passed and the assets were updated |
+
+`assets` is one of these:
+
+| Value | Example | Runs after an update of |
+| --- | --- | --- |
+| Asset | `orders` | That asset |
+| List | `[orders, stock]` | All of them, since the last run |
+| `all` | `{all: [orders, stock]}` | All of them, like a list |
+| `any` | `{any: [orders, stock]}` | Any of them |
+
+The entries of a list can be conditions too, as in `{any: [stock, {all: [orders, prices]}]}`. Their order has no meaning. A time is a cron expression, a preset other than `@once` and `@continuous`, or an exchange timetable, and it uses the `timezone` of the pipeline. A pipeline has `or_time` or `and_time`, not both.
+
+An asset is written in one of three ways:
+
+| Value | Name | URI |
+| --- | --- | --- |
+| `orders` | `orders` | `orders` |
+| `s3://lake/orders` | `s3://lake/orders` | `s3://lake/orders` |
+| `{name: orders, uri: s3://lake/orders}` | `orders` | `s3://lake/orders` |
+
+The URI only identifies the data. Airflow does not open it, and does not look whether the data changed. These are errors offline:
+
+- A name or URI that is empty, longer than 1500 characters or has a template in it, and the names `self` and `context`.
+- A `uri` without a scheme, with a space, or with the scheme `airflow`. The same goes for a text with `://` in it.
+- A password in a URI. Keep it in an Airflow connection.
+- A URI that lacks a part its scheme needs. This is checked for `bigquery`, `file`, `ftp`, `mariadb`, `mysql`, `postgres`, `postgresql`, `s3`, `sftp` and `snowflake`. For example, `postgres` needs `postgres://host/database/schema/table`.
+- One name with two URIs, or one URI with two names, in the pipelines that are checked together. Airflow would use only one of the two, and an update of the other would start no run. Two ways to write the same URI, such as with and without a slash at the end, are no conflict.
+
+### Links between pipelines
+
+`dagfoundry validate` also compares what the pipelines need from each other. These are warnings, so the exit code stays 0.
+
+| Warning | Code |
+| --- | --- |
+| A pipeline is scheduled on an asset, or a task has it under `inlets`, and no pipeline has it under `outlets` | DF104 |
+| `dag` of `dag.trigger@1` or `dag.wait@1` is the ID of no pipeline | DF101 |
+| Pipelines start each other without end, through assets and `dag.trigger@1` | DF205 |
+| Tasks with `dag.wait@1` wait for each other, so that none of them can go on | DF205 |
+
+- The first two need the whole set of pipelines. They are left out if you give single files instead of a folder, and while any file has an error.
+- A system outside these files can update an asset, and a DAG can be written in Python. The warning is then expected.
+- A pipeline that starts another one and then waits for it is not a loop. Neither is a wait with an `offset`, which is for an earlier run.
+- Only `dag.trigger@1` and `dag.wait@1` are followed. An `airflow.operator@1` task that starts or waits for a DAG is not.
+
+[`dagfoundry plan`](authoring.md#pipelines-that-depend-on-a-change) lists the pipelines that depend on a changed one.
 
 ### Params
 
@@ -129,6 +203,8 @@ Each key under `tasks` is a task ID. It can contain ASCII letters, digits, under
 | `with` | mapping of parameter name to value | No | `{}` | `{command: python transform.py}` | Parameters for the operation. Each operation defines its own, and some are required |
 | `needs` | list of task and group names | No | `[]` | `[extract]` | Tasks and [groups](#task-groups) that must finish first, and succeed unless `trigger_rule` says otherwise. Their order has no meaning |
 | `bindings` | mapping of string to string | No | `{}` | `{source: customers_read}` | Logical resource aliases for container operations |
+| `inlets` | list of [assets](#assets) | No | `[]` | `[orders]` | The assets that the task reads. Airflow shows them, and they do not delay the task |
+| `outlets` | list of [assets](#assets) | No | `[]` | `[orders]` | The assets that the task updates when it succeeds. That starts the pipelines that are scheduled on them |
 | `retries` | integer | No | Airflow's own default | `3` | How many times Airflow tries the task again after a failure. 0 or more |
 | `retry_delay` | [duration](#durations) | No | Airflow's own default | `5m` | How long Airflow waits before it tries the task again |
 | `retry_exponential_backoff` | number | No | Airflow's own default | `2` | What the delay is multiplied by after each retry. 0 or more. `0` and `1` keep it the same |
@@ -350,4 +426,4 @@ These appear in the design documents and examples. Version 1 files reject them u
 | Feature | Milestone |
 | --- | --- |
 | Templates, `extends`, `parameters`, profiles and several pipelines in one file | [v0.3](plan.md#v03--reuse-definitions-across-teams) |
-| Assets, callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |
+| Callbacks and mapped tasks | [v0.5](plan.md#v05--broaden-airflow-coverage-in-increments) |

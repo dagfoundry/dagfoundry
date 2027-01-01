@@ -1,0 +1,4 @@
+version: 1
+pipeline: {name: b, schedule: null, start_date: "2026-01-01"}
+tasks:
+  load: {uses: empty.run@1, outlets: [from_b]}

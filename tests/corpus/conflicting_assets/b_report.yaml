@@ -1,0 +1,14 @@
+# expect: DF103 9:9 pipeline.schedule.assets.any[0]
+# expect: DF103 10:9 pipeline.schedule.assets.any[1]
+version: 1
+pipeline:
+  name: report
+  schedule:
+    assets:
+      any:
+      - orders
+      - {name: stock_table, uri: "postgresql://db:5432/shop/public/stock"}
+  start_date: "2026-01-01"
+tasks:
+  # Another way to write the same URI is no conflict.
+  build: {uses: empty.run@1, inlets: [{name: orders, uri: "S3://lake/orders/"}]}

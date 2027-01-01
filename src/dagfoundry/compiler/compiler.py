@@ -17,8 +17,10 @@ from dagfoundry.registry.builtin import BUILTIN_OPERATIONS
 from dagfoundry.registry.operations import CallableRegistry, Operation, OperatorClasses
 from dagfoundry.registry.redaction import Redaction
 from dagfoundry.validation.dependencies import check_dependencies
+from dagfoundry.validation.links import check_links
 from dagfoundry.validation.schema import CheckedFile, check_pipeline_file
 from dagfoundry.validation.semantic import (
+    check_asset_conflicts,
     check_awaited_tasks,
     check_duplicate_dag_ids,
     check_operations,
@@ -86,6 +88,7 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
 
     A pipeline with an error is left out. The others are still returned.
     """
+    inputs = tuple(inputs)
     collector = DiagnosticCollector()
     projects = ProjectFinder(collector)
     checked: list[tuple[Path, CheckedFile, Project, tuple[Operation, ...]]] = []
@@ -113,6 +116,7 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
     files = [checked_file for _, checked_file, _, _ in checked]
     check_duplicate_dag_ids(files, collector)
     check_awaited_tasks(files, collector)
+    check_asset_conflicts(files, collector)
 
     # A duplicate DAG ID is reported once, but it is an error in each of its files.
     broken: set[str] = set()
@@ -121,12 +125,14 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
             broken.add(diagnostic.location.file)
             broken.update(place.location.file for place in diagnostic.related)
     pipelines = []
+    linked = []
     for file, checked_file, project, catalog in checked:
         content, source = checked_file.content, checked_file.source
         if source.file in broken or content is None or project.callables is None:
             continue
         content, origins = apply_defaults(content, source, project.defaults)
         model = build_model(content, catalog)
+        linked.append((checked_file, model))
         pipelines.append(
             CompiledPipeline(
                 file=file,
@@ -140,6 +146,9 @@ def compile_pipelines(inputs: Iterable[Path]) -> Compilation:
                 redaction=project.redaction,
             )
         )
+    # A name can also be missing because its file has an error, or was not given.
+    is_complete = not broken and any(os.path.isdir(path) for path in inputs)
+    check_links(linked, collector, is_complete=is_complete)
     return Compilation(
         pipelines=tuple(sorted(pipelines, key=lambda pipeline: pipeline.model.dag_id)),
         diagnostics=collector.diagnostics,

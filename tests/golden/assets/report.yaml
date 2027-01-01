@@ -1,0 +1,14 @@
+version: 1
+
+pipeline:
+  name: report
+  schedule:
+    assets:
+      any:
+        - {name: orders_file, uri: s3://lake/orders}
+        - all: [stock, orders]
+  start_date: "2026-01-01"
+
+tasks:
+  build:
+    uses: empty.run@1

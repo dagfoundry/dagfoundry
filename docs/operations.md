@@ -200,7 +200,7 @@ tasks:
 - It fails as soon as the other task or run fails. If the other task is skipped, it is skipped too.
 - It looks once a minute and takes no worker in between, unless its [sensor settings](#sensor-settings) say otherwise.
 - A manual run without a logical date finds no matching run, so the task waits until its timeout.
-- If the file of the other DAG is checked in the same command, a wrong `task` is an error. A DAG that is not in any file can be written in Python, so a wrong `dag` is not reported. Airflow does not report it either, and the task waits until its timeout.
+- If the file of the other DAG is checked in the same command, a wrong `task` is an error. A DAG that is not in any file can be written in Python, so a `dag` that no pipeline has is only a [warning](schema.md#links-between-pipelines). Airflow does not report it, and the task waits until its timeout.
 
 `dag.trigger@1` starts a new run each time the task runs, also when it is retried or cleared. A paused DAG gets the run but does not start it, so `wait_for_completion` then waits.
 
@@ -309,7 +309,7 @@ tasks:
 
 Offline, DagFoundry checks that `class` is written like an import path and that `arguments` holds plain values. It does not import the class, so only Airflow can find a wrong class name or argument.
 
-- Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `task_id`, `task_group` and `dag`, because DagFoundry sets them.
+- Set `retries`, `execution_timeout` and the other [task settings](schema.md#task-settings) on the task. They are errors under `arguments`, and so are `inlets` and `outlets`, which list [assets](schema.md#assets) on the task. `task_id`, `task_group` and `dag` are errors too, because DagFoundry sets them.
 - The arguments reach the class unchanged. The class decides which of them are templates.
 - The [output of another task](schema.md#pass-an-output-to-another-task) works only in an argument that the class lists in its `template_fields`. Airflow fills in no others.
 - An argument that must be a Python object, such as a function, cannot be written.

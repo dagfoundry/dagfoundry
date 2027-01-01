@@ -251,10 +251,446 @@
               "type": "object"
             },
             {
+              "additionalProperties": false,
+              "not": {
+                "required": [
+                  "or_time",
+                  "and_time"
+                ]
+              },
+              "properties": {
+                "assets": {
+                  "anyOf": [
+                    {
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "uri": {
+                          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "uri"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "pattern": "\\S",
+                                "type": "string"
+                              },
+                              "uri": {
+                                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "uri"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "items": {},
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "all": {
+                                "items": {},
+                                "minItems": 1,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "all"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "any": {
+                                "items": {},
+                                "minItems": 1,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "any"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "all": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "pattern": "\\S",
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "name": {
+                                    "pattern": "\\S",
+                                    "type": "string"
+                                  },
+                                  "uri": {
+                                    "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "uri"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "items": {},
+                                "minItems": 1,
+                                "type": "array"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "all": {
+                                    "items": {},
+                                    "minItems": 1,
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "all"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any": {
+                                    "items": {},
+                                    "minItems": 1,
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "any"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "all"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "any": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "pattern": "\\S",
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "name": {
+                                    "pattern": "\\S",
+                                    "type": "string"
+                                  },
+                                  "uri": {
+                                    "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "uri"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "items": {},
+                                "minItems": 1,
+                                "type": "array"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "all": {
+                                    "items": {},
+                                    "minItems": 1,
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "all"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any": {
+                                    "items": {},
+                                    "minItems": 1,
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "any"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "any"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "or_time": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "@hourly",
+                        "@daily",
+                        "@weekly",
+                        "@monthly",
+                        "@quarterly",
+                        "@yearly"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^\\s*[^@\\s]\\S*(\\s+\\S+){4}\\s*$",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "uses": {
+                          "const": "exchange.nyse@1"
+                        },
+                        "with": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delay_minutes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "extra_holidays": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "extra_working_days": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "include_special_closures": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "uses"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "uses": {
+                          "const": "exchange.nse@1"
+                        },
+                        "with": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delay_minutes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "extra_holidays": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "extra_working_days": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "uses"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "and_time": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "@hourly",
+                        "@daily",
+                        "@weekly",
+                        "@monthly",
+                        "@quarterly",
+                        "@yearly"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^\\s*[^@\\s]\\S*(\\s+\\S+){4}\\s*$",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "uses": {
+                          "const": "exchange.nyse@1"
+                        },
+                        "with": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delay_minutes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "extra_holidays": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "extra_working_days": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "include_special_closures": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "uses"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "uses": {
+                          "const": "exchange.nse@1"
+                        },
+                        "with": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delay_minutes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "extra_holidays": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "extra_working_days": {
+                              "items": {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "uses"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "assets"
+              ],
+              "type": "object"
+            },
+            {
               "type": "null"
             }
           ],
-          "description": "Five cron fields, a preset such as @daily, a timetable, or null for no schedule."
+          "description": "Five cron fields, a preset such as @daily, a timetable, assets, or null for no schedule."
         },
         "start_date": {
           "description": "The first day of the schedule, such as 2026-01-31.",
@@ -713,6 +1149,66 @@
           },
           "description": "The names of the deployed resources that a container operation uses.",
           "type": "object"
+        },
+        "inlets": {
+          "description": "The assets that the task reads, each as a name, a URI, or both.",
+          "items": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  "uri": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "uri"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "outlets": {
+          "description": "The assets that the task produces. Its success updates them, which starts the pipelines that are scheduled on them.",
+          "items": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  "uri": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "uri"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -1653,6 +2149,8 @@
                           "dag",
                           "task_group",
                           "task_id",
+                          "inlets",
+                          "outlets",
                           "retries",
                           "retry_delay",
                           "retry_exponential_backoff",
